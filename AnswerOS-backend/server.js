@@ -7,6 +7,47 @@ const conversationRoutes = require("./routes/conversationRoutes");
 const documentRoutes = require("./routes/documentRoutes");
 const chatRoutes = require("./routes/chatRoutes");
 
+// Dump expected app env (same keys as .env.example) so cloud injection can be verified
+const EXPECTED_ENV_KEYS = [
+  "PORT",
+  "JWT_SECRET",
+  "JWT_EXPIRES_IN",
+  "MONGODB_URI",
+  "HUGGINGFACE_API_KEY",
+  "HF_EMBEDDING_MODEL",
+  "PINECONE_API_KEY",
+  "PINECONE_INDEX",
+  "PINECONE_NAMESPACE",
+  "GROQ_API_KEY",
+  "GROQ_MODEL",
+  "API_KEY",
+  "API_SECRET",
+  "CLOUD_NAME",
+  "FOLDER_NAME",
+  "KAFKA_BROKERS",
+  "KAFKA_CLIENT_ID",
+  "KAFKA_GROUP_ID",
+  "KAFKA_TOPIC",
+  "KAFKA_SSL",
+  "KAFKA_SASL_MECHANISM",
+  "KAFKA_SASL_USERNAME",
+  "KAFKA_SASL_PASSWORD",
+  "KAFKA_CA_CERT",
+];
+
+function printStartupEnv() {
+  console.log("========== STARTUP ENV (.env.example keys) ==========");
+  for (const key of EXPECTED_ENV_KEYS) {
+    const value = process.env[key];
+    console.log(`${key}=${value === undefined ? "<undefined>" : value}`);
+  }
+  console.log("======================================================");
+}
+
+if (process.env.NODE_ENV !== "test") {
+  printStartupEnv();
+}
+
 const app = express();
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
