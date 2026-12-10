@@ -675,6 +675,47 @@ body {
   font-weight: 600;
 }
 
+.active-report {
+  background: rgba(245, 158, 11, 0.2) !important;
+  color: #fcd34d !important;
+  border-color: rgba(245, 158, 11, 0.45) !important;
+}
+
+.btn-rate:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.btn-rate:disabled:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.btn-rate.active-like:disabled,
+.btn-rate.active-dislike:disabled,
+.btn-rate.active-report:disabled {
+  opacity: 1;
+}
+
+.mini-spinner {
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-top-color: #5eead4;
+  border-radius: 50%;
+  display: inline-block;
+  animation: spin 0.6s linear infinite;
+}
+
+.feedback-pending {
+  font-size: 0.75rem;
+  color: var(--text-dim, #94a3b8);
+}
+
+.feedback-error {
+  font-size: 0.75rem;
+  color: #fca5a5;
+}
+
 .chat-input-bar {
   display: flex;
   gap: 0.75rem;
@@ -1905,41 +1946,44 @@ body {
 
 /* KAFKA ACTIVE Radiant Pulse Radar Dot */
 .pulse-dot-mini {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: #22c55e;
-  box-shadow: 0 0 8px #22c55e;
   display: inline-block;
   position: relative;
-  vertical-align: middle;
+  flex-shrink: 0;
+  margin: 0 3px 0 2px;
 }
 
-.pulse-dot-mini::before,
-.pulse-dot-mini::after {
+.pulse-dot-mini::before {
   content: "";
   position: absolute;
-  inset: -4px;
+  inset: 0;
   border-radius: 50%;
-  border: 1.5px solid #22c55e;
-  animation: miniDotPing 2s cubic-bezier(0, 0, 0.2, 1) infinite;
-}
-
-.pulse-dot-mini::after {
-  animation-delay: 1s;
+  background: #22c55e;
+  animation: miniDotPing 1.8s ease-out infinite;
 }
 
 @keyframes miniDotPing {
   0% {
-    transform: scale(0.8);
-    opacity: 1;
-    box-shadow: 0 0 6px rgba(34, 197, 94, 0.8);
+    transform: scale(1);
+    opacity: 0.55;
   }
   100% {
-    transform: scale(2.8);
+    transform: scale(2.4);
     opacity: 0;
-    box-shadow: 0 0 16px rgba(34, 197, 94, 0);
   }
+}
+
+.kafka-active-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  line-height: 1;
+  padding: 5px 9px !important;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .pulse-dot-quiet {
   width: 5px;
@@ -3636,6 +3680,7 @@ body {
   align-items: center !important;
   gap: 10px !important;
   margin-left: auto !important;
+  flex: 0 0 auto !important;
   z-index: 11 !important;
 }
 
@@ -4037,4 +4082,215 @@ body {
   .kpi-value {
     font-size: 28px !important;
   }
+}
+
+
+/* ==========================================================
+   STAR RATING + HALLUCINATION REPORT MODAL (customer chat)
+   ========================================================== */
+.star-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.star-btn {
+  background: transparent;
+  border: none;
+  padding: 2px;
+  cursor: pointer;
+  color: rgba(255, 255, 255, 0.25);
+  display: inline-flex;
+  transition: transform 0.12s, color 0.12s;
+}
+
+.star-btn svg {
+  fill: transparent;
+}
+
+.star-btn.filled {
+  color: #fbbf24;
+}
+
+.star-btn.filled svg {
+  fill: #fbbf24;
+}
+
+.star-btn:not(:disabled):hover {
+  transform: scale(1.15);
+}
+
+.star-btn:disabled {
+  cursor: default;
+}
+
+.feedback-pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-report {
+  margin-left: auto;
+}
+
+.report-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(3, 6, 14, 0.72);
+  backdrop-filter: blur(3px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10000;
+  padding: 20px;
+}
+
+.report-modal {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #111622;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  padding: 22px 24px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.report-modal-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.report-modal-head h3 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+  color: #f8fafc;
+}
+
+.report-modal-head p {
+  margin: 0;
+  font-size: 0.85rem;
+  color: #94a3b8;
+}
+
+.report-modal-close {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.report-modal-answer {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 10px 12px;
+  max-height: 120px;
+  overflow-y: auto;
+}
+
+.report-modal-answer span {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #64748b;
+}
+
+.report-modal-answer p {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+}
+
+.report-modal-label {
+  font-size: 0.85rem;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.report-modal textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  color: #f8fafc;
+  padding: 10px 12px;
+  font-family: inherit;
+  font-size: 0.9rem;
+}
+
+.report-modal textarea:focus {
+  outline: none;
+  border-color: #5eead4;
+}
+
+.report-modal-count {
+  font-size: 0.72rem;
+  color: #64748b;
+  text-align: right;
+  margin-top: -6px;
+}
+
+.report-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+
+/* ==========================================================
+   AnswerOS LOGO PLACEMENTS
+   ========================================================== */
+.admin-nav-brand .brand-mark,
+.admin-ops-wrap .brand-mark {
+  background: transparent !important;
+  border: none !important;
+  padding: 0;
+  width: 38px !important;
+  height: 38px !important;
+}
+
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 0 8px rgba(94, 234, 212, 0.35));
+}
+
+.nav-logo-img {
+  width: 32px;
+  height: 32px;
+  display: block;
+  filter: drop-shadow(0 0 8px rgba(94, 234, 212, 0.35));
+}
+
+.nav-app-name {
+  font-weight: 800;
+  font-size: 1.05rem;
+  letter-spacing: -0.01em;
+  color: #f8fafc;
+}
+
+.nav-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-logo-img {
+  width: 72px;
+  height: 72px;
+  display: block;
+  margin: 0 auto 14px;
+  filter: drop-shadow(0 6px 22px rgba(94, 234, 212, 0.35));
 }

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { logout } from "../store/authSlice";
 import { documentAPI } from "../api/api";
+import usePageTitle from "../hooks/usePageTitle";
 import {
   UploadCloud,
   FileText,
@@ -19,6 +20,7 @@ import {
 
 export default function DocumentUploadPage() {
   const navigate = useNavigate();
+  usePageTitle("Document Upload");
   const dispatch = useDispatch();
 
   const [file, setFile] = useState(null);
@@ -81,7 +83,9 @@ export default function DocumentUploadPage() {
       <nav className="admin-top-navbar">
         <div className="admin-nav-container">
           <div className="admin-nav-brand">
-            <div className="brand-mark">&#955;</div>
+            <div className="brand-mark">
+              <img src="/logo.svg" alt="AnswerOS logo" className="brand-logo-img" />
+            </div>
             <div className="admin-nav-brand-text">
               <span className="admin-nav-title">AnswerOS : Customer Support RAG</span>
               <span className="admin-nav-sub">Conversation quality, cost and knowledge-base health</span>

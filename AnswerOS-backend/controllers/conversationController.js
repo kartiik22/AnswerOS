@@ -1,7 +1,15 @@
 const mongoose = require("mongoose");
 const logger = require("../config/logger");
 const { connectDB } = require("../config/db");
-const { Conversation, Message, Feedback, AnalyticsDaily, DocumentAnalytics } = require("../models");
+const {
+  Conversation,
+  Message,
+  Feedback,
+  AnalyticsDaily,
+  DocumentAnalytics,
+  HallucinationReport,
+  CommonUser,
+} = require("../models");
 
 // Get today's date in YYYY-MM-DD format
 function getTodayString() {
@@ -176,24 +184,60 @@ async function getMessagesForConversation(req, res) {
     }
 
     const messages = await Message.find({ conversationId: id }).sort({ createdAt: 1 });
-    res.json({ ok: true, conversation, messages });
+
+    const ratings = {};
+    const reportedMessageIds = [];
+    if (req.user.role === "common") {
+      const [feedbacks, reports] = await Promise.all([
+        Feedback.find({ conversationId: id, messageId: { $ne: null } }).select("messageId rating"),
+        HallucinationReport.find({ conversationId: id, userId: req.user.id }).select("messageId"),
+      ]);
+      feedbacks.forEach((f) => {
+        ratings[String(f.messageId)] = f.rating;
+      });
+      reports.forEach((r) => reportedMessageIds.push(String(r.messageId)));
+    }
+
+    res.json({ ok: true, conversation, messages, ratings, reportedMessageIds });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 }
 
-// POST /conversations/feedback - Submit feedback (rating 1-5, helpful, hallucination, comment)
+async function bumpFailingDocuments(message, { negative, hallucination }) {
+  if (!message || !message.rag || !Array.isArray(message.rag.citations)) return;
+  const seen = new Set();
+  for (const citation of message.rag.citations) {
+    if (!citation.docId || seen.has(citation.docId)) continue;
+    seen.add(citation.docId);
+    await DocumentAnalytics.findOneAndUpdate(
+      { docId: citation.docId },
+      {
+        $setOnInsert: { source: citation.source || "" },
+        $inc: {
+          negativeRatingsCount: negative ? 1 : 0,
+          hallucinationReportsCount: hallucination ? 1 : 0,
+          failureScore: negative || hallucination ? 1 : 0,
+        },
+        $set: { lastReportedAt: new Date() },
+      },
+      { upsert: true, returnDocument: "after" }
+    );
+  }
+}
+
+// POST /conversations/feedback - Star rating (1-5) for one AI answer
 async function submitFeedback(req, res) {
   try {
-    const { conversationId, messageId, rating, helpful = true, hallucination = false, comment = "" } = req.body;
+    const { conversationId, messageId, rating, comment = "" } = req.body;
 
-    if (!conversationId || rating === undefined) {
-      return res.status(400).json({ error: "conversationId and rating (1-5) are required." });
+    if (!conversationId || !messageId || rating === undefined) {
+      return res.status(400).json({ error: "conversationId, messageId and rating (1-5) are required." });
     }
 
     const numRating = Number(rating);
-    if (isNaN(numRating) || numRating < 1 || numRating > 5) {
-      return res.status(400).json({ error: "Rating must be a number between 1 and 5." });
+    if (!Number.isInteger(numRating) || numRating < 1 || numRating > 5) {
+      return res.status(400).json({ error: "Rating must be a whole number between 1 and 5." });
     }
 
     const conversation = await Conversation.findById(conversationId);
@@ -205,59 +249,176 @@ async function submitFeedback(req, res) {
       return res.status(403).json({ error: "Access denied. You can only rate your own conversations." });
     }
 
+    const message = await Message.findOne({ _id: messageId, conversationId, senderType: "ai" });
+    if (!message) {
+      return res.status(404).json({ error: "AI message not found in this conversation." });
+    }
+
+    const existing = await Feedback.findOne({ conversationId, messageId });
+    if (existing) {
+      return res.json({
+        ok: true,
+        alreadyRated: true,
+        message: "This answer was already rated.",
+        feedback: existing,
+      });
+    }
+
     const feedback = await Feedback.create({
       conversationId,
-      messageId: messageId || null,
+      messageId,
       rating: numRating,
-      helpful: !!helpful,
-      hallucination: !!hallucination,
+      helpful: numRating >= 4,
+      hallucination: false,
       comment,
     });
 
-    // Update daily analytics
-    const date = getTodayString();
-    const isHallucination = !!hallucination;
+    // Daily analytics: running sum + count -> average is always calculated, never guessed
     await AnalyticsDaily.findOneAndUpdate(
-      { date },
-      {
-        $inc: {
-          totalFeedbacks: 1,
-          hallucinationReports: isHallucination ? 1 : 0,
+      { date: getTodayString() },
+      [
+        {
+          $set: {
+            totalFeedbacks: { $add: [{ $ifNull: ["$totalFeedbacks", 0] }, 1] },
+            ratingSum: { $add: [{ $ifNull: ["$ratingSum", 0] }, numRating] },
+          },
         },
-      },
-      { upsert: true, returnDocument: "after" }
+        {
+          $set: {
+            averageRating: { $round: [{ $divide: ["$ratingSum", "$totalFeedbacks"] }, 2] },
+          },
+        },
+      ],
+      { upsert: true, returnDocument: "after", updatePipeline: true, timestamps: false }
     );
 
-    // If linked to a message with citations, update document_analytics for failing documents
-    if (messageId) {
-      const msg = await Message.findById(messageId);
-      if (msg && msg.rag && Array.isArray(msg.rag.citations)) {
-        const isFailing = numRating <= 2 || isHallucination;
-        for (const citation of msg.rag.citations) {
-          if (citation.docId) {
-            await DocumentAnalytics.findOneAndUpdate(
-              { docId: citation.docId },
-              {
-                $setOnInsert: { source: citation.source || "" },
-                $inc: {
-                  negativeRatingsCount: numRating <= 2 ? 1 : 0,
-                  hallucinationReportsCount: isHallucination ? 1 : 0,
-                  failureScore: isFailing ? 1 : 0,
-                },
-                $set: { lastReportedAt: new Date() },
-              },
-              { upsert: true, returnDocument: "after" }
-            );
-          }
-        }
-      }
-    }
+    await bumpFailingDocuments(message, { negative: numRating <= 2, hallucination: false });
 
     res.status(201).json({
       ok: true,
-      message: "Feedback submitted successfully.",
+      message: "Rating submitted successfully.",
       feedback,
     });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// POST /conversations/hallucination-reports - Customer describes a wrong / made-up answer
+async function createHallucinationReport(req, res) {
+  try {
+    const { conversationId, messageId } = req.body;
+    const description = String(req.body.description || "").trim();
+
+    if (!conversationId || !messageId) {
+      return res.status(400).json({ error: "conversationId and messageId are required." });
+    }
+    if (description.length < 10) {
+      return res.status(400).json({ error: "Please describe the problem in at least 10 characters." });
+    }
+    if (description.length > 2000) {
+      return res.status(400).json({ error: "Description must be 2000 characters or fewer." });
+    }
+
+    const conversation = await Conversation.findById(conversationId);
+    if (!conversation) {
+      return res.status(404).json({ error: "Conversation not found." });
+    }
+    if (req.user.role === "common" && conversation.userId.toString() !== req.user.id) {
+      return res.status(403).json({ error: "Access denied. You can only report your own conversations." });
+    }
+
+    const message = await Message.findOne({ _id: messageId, conversationId, senderType: "ai" });
+    if (!message) {
+      return res.status(404).json({ error: "AI message not found in this conversation." });
+    }
+
+    const already = await HallucinationReport.findOne({ messageId, userId: req.user.id });
+    if (already) {
+      return res.status(409).json({ error: "You already reported this answer.", report: already });
+    }
+
+    const previousUserMessage = await Message.findOne({
+      conversationId,
+      senderType: "user",
+      createdAt: { $lte: message.createdAt },
+    }).sort({ createdAt: -1 });
+
+    const reporter = await CommonUser.findById(req.user.id).select("name email");
+
+    const report = await HallucinationReport.create({
+      conversationId,
+      messageId,
+      userId: req.user.id,
+      userName: reporter?.name || "",
+      userEmail: reporter?.email || "",
+      description,
+      question: previousUserMessage?.content || "",
+      answer: message.content,
+      citations: (message.rag?.citations || []).map((c) => ({
+        citationId: c.citationId,
+        docId: c.docId,
+        source: c.source,
+        score: c.score,
+      })),
+    });
+
+    await AnalyticsDaily.findOneAndUpdate(
+      { date: getTodayString() },
+      { $inc: { hallucinationReports: 1 } },
+      { upsert: true, returnDocument: "after" }
+    );
+
+    await bumpFailingDocuments(message, { negative: false, hallucination: true });
+
+    res.status(201).json({ ok: true, message: "Report sent to the admin team.", report });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ error: "You already reported this answer." });
+    }
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// GET /conversations/hallucination-reports - Admin: list reports (optional ?status=open|reviewed|dismissed)
+async function getHallucinationReports(req, res) {
+  const endpoint = "GET /conversations/hallucination-reports";
+  try {
+    await ensureMongoReady(endpoint);
+    const filter = {};
+    if (["open", "reviewed", "dismissed"].includes(req.query.status)) {
+      filter.status = req.query.status;
+    }
+    const reports = await HallucinationReport.find(filter).sort({ createdAt: -1 }).limit(200);
+    res.json({ ok: true, reports });
+  } catch (err) {
+    res.status(500).json(analyticsErrorResponse(endpoint, req, err));
+  }
+}
+
+// PATCH /conversations/hallucination-reports/:id - Admin: set status / note
+async function updateHallucinationReport(req, res) {
+  try {
+    const { status, adminNote } = req.body;
+    const update = {};
+
+    if (status !== undefined) {
+      if (!["open", "reviewed", "dismissed"].includes(status)) {
+        return res.status(400).json({ error: "Status must be open, reviewed or dismissed." });
+      }
+      update.status = status;
+      update.reviewedBy = status === "open" ? "" : req.user.email || req.user.id || "";
+      update.reviewedAt = status === "open" ? null : new Date();
+    }
+    if (adminNote !== undefined) {
+      update.adminNote = String(adminNote).slice(0, 2000);
+    }
+
+    const report = await HallucinationReport.findByIdAndUpdate(req.params.id, { $set: update }, { returnDocument: "after" });
+    if (!report) {
+      return res.status(404).json({ error: "Report not found." });
+    }
+    res.json({ ok: true, report });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -270,7 +431,7 @@ async function getDailyAnalytics(req, res) {
     logger.api(`${endpoint} start`, JSON.stringify({ userId: req.user?.id, mongo: mongoDiagnostics() }));
     await ensureMongoReady(endpoint);
 
-    const analytics = await AnalyticsDaily.find().sort({ date: -1 }).limit(30);
+    const analytics = await AnalyticsDaily.find().sort({ date: -1 }).limit(365);
     logger.api(
       `${endpoint} ok`,
       JSON.stringify({ count: analytics.length, userId: req.user?.id, mongo: mongoDiagnostics() })
@@ -307,6 +468,9 @@ module.exports = {
   getConversations,
   getMessagesForConversation,
   submitFeedback,
+  createHallucinationReport,
+  getHallucinationReports,
+  updateHallucinationReport,
   getDailyAnalytics,
   getFailingDocuments,
 };

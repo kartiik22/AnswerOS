@@ -5,8 +5,10 @@ const Message = require("./Message");
 const Feedback = require("./Feedback");
 const AnalyticsDaily = require("./AnalyticsDaily");
 const DocumentAnalytics = require("./DocumentAnalytics");
+const HallucinationReport = require("./HallucinationReport");
 
 module.exports = {
+  HallucinationReport,
   Admin,
   CommonUser,
   Conversation,

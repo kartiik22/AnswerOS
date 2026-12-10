@@ -6,6 +6,9 @@ const {
   getConversations,
   getMessagesForConversation,
   submitFeedback,
+  createHallucinationReport,
+  getHallucinationReports,
+  updateHallucinationReport,
   getDailyAnalytics,
   getFailingDocuments,
 } = require("../controllers/conversationController");
@@ -20,6 +23,11 @@ router.get("/:id/messages", authenticate, getMessagesForConversation); // GET /c
 
 // Feedback (submitted by user)
 router.post("/feedback", authenticate, submitFeedback);      // POST /conversations/feedback
+
+// Hallucination reports: customers create, admins review
+router.post("/hallucination-reports", authenticate, createHallucinationReport);                               // POST /conversations/hallucination-reports
+router.get("/hallucination-reports", authenticate, authorize("admin"), getHallucinationReports);              // GET /conversations/hallucination-reports
+router.patch("/hallucination-reports/:id", authenticate, authorize("admin"), updateHallucinationReport);      // PATCH /conversations/hallucination-reports/:id
 
 // Analytics stats & failing documents — Strictly Admin-only
 router.get("/analytics/daily", authenticate, authorize("admin"), getDailyAnalytics);               // GET /conversations/analytics/daily

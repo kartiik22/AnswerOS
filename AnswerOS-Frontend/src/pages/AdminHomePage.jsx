@@ -2,7 +2,8 @@
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { logout } from "../store/authSlice";
-import { conversationAPI, documentAPI } from "../api/api";
+import usePageTitle from "../hooks/usePageTitle";
+import { conversationAPI, API_BASE_URL } from "../api/api";
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -27,8 +28,6 @@ import {
   Shield,
   Layers,
   Database,
-  CheckCircle,
-  ExternalLink,
   Download,
 } from "lucide-react";
 
@@ -58,6 +57,7 @@ export default function AdminHomePage() {
   const { user } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  usePageTitle("Admin Dashboard");
 
   // Range controller state
   const [range, setRange] = useState("30"); // 7, 14, 30, all
@@ -66,17 +66,51 @@ export default function AdminHomePage() {
   const [loading, setLoading] = useState(true);
   const [isSimulated, setIsSimulated] = useState(false);
 
-  // Ingestion form state
-  const [file, setFile] = useState(null);
-  const [tenantId, setTenantId] = useState("default");
-  const [uploading, setUploading] = useState(false);
-  const [uploadResult, setUploadResult] = useState(null);
-  const [toastMessage, setToastMessage] = useState("");
-  const [uploadError, setUploadError] = useState("");
+  const [reports, setReports] = useState([]);
+  const [reportsLoading, setReportsLoading] = useState(true);
+  const [reportsError, setReportsError] = useState("");
+  const [reportFilter, setReportFilter] = useState("open");
+  const [expandedReportId, setExpandedReportId] = useState(null);
+  const [noteDrafts, setNoteDrafts] = useState({});
+  const [savingReportId, setSavingReportId] = useState(null);
+
+  const apiHost = (() => {
+    try {
+      return new URL(API_BASE_URL).host;
+    } catch {
+      return API_BASE_URL;
+    }
+  })();
 
   useEffect(() => {
     loadData();
+    loadReports();
   }, []);
+
+  const loadReports = async () => {
+    try {
+      setReportsLoading(true);
+      setReportsError("");
+      const res = await conversationAPI.getHallucinationReports();
+      setReports(res.data.reports || []);
+    } catch (err) {
+      setReportsError(err.response?.data?.error || "Could not load hallucination reports.");
+    } finally {
+      setReportsLoading(false);
+    }
+  };
+
+  const saveReport = async (id, payload) => {
+    try {
+      setSavingReportId(id);
+      const res = await conversationAPI.updateHallucinationReport(id, payload);
+      setReports((prev) => prev.map((r) => (r._id === id ? res.data.report : r)));
+    } catch (err) {
+      setReportsError(err.response?.data?.error || "Could not update the report.");
+    } finally {
+      setSavingReportId(null);
+    }
+  };
 
   const loadData = async () => {
     try {
@@ -129,43 +163,43 @@ export default function AdminHomePage() {
     navigate("/login");
   };
 
-  const handleUploadSubmit = async (e) => {
-    e.preventDefault();
-    if (!file) return;
-    setUploading(true);
-    setUploadResult(null);
-    setUploadError("");
-
-    const formData = new FormData();
-    formData.append("doc", file);
-      formData.append("file", file);
-    formData.append("tenantId", tenantId);
-
-    try {
-      const res = await documentAPI.uploadDocument(formData);
-      setUploadResult(res.data);
-      setFile(null);
-    } catch (err) {
-      setUploadError(
-        err.response?.data?.error || "Upload failed. Verify server and Kafka connection."
-      );
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  // Filter daily rows by selected range
+  // Filter daily rows by calendar window (last N days, missing days = zeros)
   const filteredDaily = () => {
     if (range === "all") return dailyData;
     const n = parseInt(range, 10);
-    return dailyData.slice(-n);
+    const byDate = new Map(dailyData.map((r) => [r.date, r]));
+    const rows = [];
+    for (let i = n - 1; i >= 0; i--) {
+      const d = new Date();
+      d.setUTCDate(d.getUTCDate() - i);
+      const iso = d.toISOString().slice(0, 10);
+      rows.push(
+        byDate.get(iso) || {
+          date: iso,
+          totalConversations: 0,
+          resolvedConversations: 0,
+          unresolvedConversations: 0,
+          totalMessages: 0,
+          totalFeedbacks: 0,
+          averageRating: 0,
+          hallucinationReports: 0,
+          totalTokens: 0,
+          totalCost: 0,
+        }
+      );
+    }
+    return rows;
   };
 
   const currentRows = filteredDaily();
+  const rangeLabel = range === "all" ? "all" : `${range}d`;
 
   // Helper calculations
   const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
-  const avg = (rows, key) => (rows.length ? sum(rows, key) / rows.length : 0);
+  const avg = (rows, key) => {
+    const rated = rows.filter((r) => (r[key] || 0) > 0);
+    return rated.length ? sum(rated, key) / rated.length : 0;
+  };
 
   const totalConv = sum(currentRows, "totalConversations");
   const resolvedConv = sum(currentRows, "resolvedConversations");
@@ -270,11 +304,13 @@ export default function AdminHomePage() {
     datasets: [
       {
         label: "Rating",
-        data: currentRows.map((r, i) => ({
-          x: i,
-          y: r.averageRating,
-          r: 4 + (r.hallucinationReports || 0) * 3,
-        })),
+        data: currentRows
+          .map((r, i) => ({
+            x: i,
+            y: r.averageRating,
+            r: 4 + (r.hallucinationReports || 0) * 3,
+          }))
+          .filter((p) => p.y > 0),
         backgroundColor: "rgba(167,139,250,0.55)",
         borderColor: "#a78bfa",
         borderWidth: 1,
@@ -321,12 +357,12 @@ export default function AdminHomePage() {
     currentRows.forEach((r) =>
       lines.push(headers.map((h) => JSON.stringify(r[h] ?? "")).join(","))
     );
-    downloadFile(`rag-analytics-${range}d.csv`, lines.join("\n"), "text/csv");
+    downloadFile(`rag-analytics-${rangeLabel}.csv`, lines.join("\n"), "text/csv");
   };
 
   const handleExportJson = () => {
     downloadFile(
-      `rag-analytics-${range}d.json`,
+      `rag-analytics-${rangeLabel}.json`,
       JSON.stringify({ daily: currentRows, failingDocuments: failingDocs }, null, 2),
       "application/json"
     );
@@ -339,6 +375,15 @@ export default function AdminHomePage() {
     if (diff < 86400) return Math.round(diff / 3600) + "h ago";
     return Math.round(diff / 86400) + "d ago";
   };
+
+  const reportCounts = {
+    open: reports.filter((r) => r.status === "open").length,
+    reviewed: reports.filter((r) => r.status === "reviewed").length,
+    dismissed: reports.filter((r) => r.status === "dismissed").length,
+  };
+  const visibleReports =
+    reportFilter === "all" ? reports : reports.filter((r) => r.status === reportFilter);
+  const reportStatusPill = { open: "red", reviewed: "green", dismissed: "amber" };
 
   const maxScore = Math.max(1, ...failingDocs.map((x) => x.failureScore || 0));
   const healthPill = (score) => {
@@ -354,7 +399,9 @@ export default function AdminHomePage() {
       <nav className="admin-top-navbar">
         <div className="admin-nav-container">
           <div className="admin-nav-brand">
-            <div className="brand-mark">&#955;</div>
+            <div className="brand-mark">
+              <img src="/logo.svg" alt="AnswerOS logo" className="brand-logo-img" />
+            </div>
             <div className="admin-nav-brand-text">
               <span className="admin-nav-title">AnswerOS : Customer Support RAG</span>
               <span className="admin-nav-sub">Conversation quality, cost and knowledge-base health</span>
@@ -387,7 +434,7 @@ export default function AdminHomePage() {
           <div className="topbar-center-group">
             <span className="status-chip">
               <span className={`status-dot ${isSimulated ? "mock" : ""}`}></span>
-              <span>{isSimulated ? "simulated telemetry" : "live: http://localhost:8080"}</span>
+              <span>{isSimulated ? "simulated telemetry" : `live · ${apiHost}`}</span>
             </span>
 
             <div className="range-pills">
@@ -438,25 +485,16 @@ export default function AdminHomePage() {
               overflow: "visible",
               border: "1px solid rgba(94,234,212,0.35)",
               position: "relative",
-              cursor: "pointer",
-            }}
-            onClick={(e) => {
-              if (e.target.closest("input") || e.target.closest("label") || e.target.closest("button")) return;
-              navigate("/document-upload");
             }}
           >
-            {/* Radar ripple squares expanding outward */}
-            <div className="radar-square-pulse r1"></div>
-            <div className="radar-square-pulse r2"></div>
             <div>
               <div className="kpi-label">
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <span style={{ color: "#5eead4", fontWeight: "700", fontSize: "14px" }}>
                     Document Upload for RAG
                   </span>
-                  <ExternalLink size={13} color="#5eead4" style={{ opacity: 0.7 }} />
                 </div>
-                <span className="kpi-badge tag green" style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                <span className="kpi-badge tag green kafka-active-badge">
                   <span className="pulse-dot-mini"></span> KAFKA ACTIVE
                 </span>
               </div>
@@ -465,89 +503,21 @@ export default function AdminHomePage() {
               </div>
             </div>
 
-            <form onSubmit={handleUploadSubmit} style={{ marginTop: "8px", display: "flex", flexDirection: "column", gap: "8px" }}>
-              <div style={{ display: "flex", gap: "6px" }}>
-                <input
-                  type="text"
-                  placeholder="Tenant ID"
-                  value={tenantId}
-                  onChange={(e) => setTenantId(e.target.value)}
-                  required
-                  style={{
-                    flex: "1",
-                    background: "rgba(255,255,255,0.04)",
-                    border: "1px solid rgba(94,234,212,0.25)",
-                    borderRadius: "6px",
-                    padding: "6px 9px",
-                    color: "var(--text-dash)",
-                    fontSize: "12px",
-                    fontFamily: "var(--font-mono-dash)"
-                  }}
-                />
-                <label style={{
-                  background: "rgba(94,234,212,0.08)",
-                  border: "1px dashed rgba(94,234,212,0.4)",
-                  borderRadius: "6px",
-                  padding: "6px 10px",
-                  color: file ? "#4ade80" : "#5eead4",
-                  fontSize: "11.5px",
-                  cursor: "pointer",
-                  whiteSpace: "nowrap",
-                  display: "flex",
-                  alignItems: "center",
-                  fontWeight: "600"
-                }}>
-                  {file ? file.name.slice(0, 12) + "..." : "Select Doc"}
-                  <input
-                    type="file"
-                    accept=".pdf,.txt,.docx,.md"
-                    onChange={(e) => setFile(e.target.files[0])}
-                    style={{ display: "none" }}
-                  />
-                </label>
+            <button
+              type="button"
+              className="btn-ingest-pulsing"
+              onClick={() => navigate("/document-upload")}
+              style={{ marginTop: "auto", width: "100%" }}
+            >
+              <div className="audio-wave-bars">
+                <span className="audio-bar a1"></span>
+                <span className="audio-bar a2"></span>
+                <span className="audio-bar a3"></span>
+                <span className="audio-bar a4"></span>
               </div>
-              <div style={{ display: "flex", gap: "6px" }}>
-                <button
-                  type="submit"
-                  disabled={uploading || !file}
-                  className={`btn-ingest-pulsing ${uploading ? "uploading-active" : ""}`}
-                  style={{ flex: 1 }}
-                >
-                  <div className="audio-wave-bars">
-                    <span className="audio-bar a1"></span>
-                    <span className="audio-bar a2"></span>
-                    <span className="audio-bar a3"></span>
-                    <span className="audio-bar a4"></span>
-                  </div>
-                  <UploadCloud size={14} />
-                  <span>{uploading ? "Ingesting..." : "Trigger Kafka Pipeline"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    navigate("/document-upload");
-                  }}
-                  className="icon-btn"
-                  style={{
-                    background: "rgba(94,234,212,0.1)",
-                    borderColor: "rgba(94,234,212,0.3)",
-                    color: "#5eead4",
-                    fontSize: "11px",
-                    padding: "6px 10px"
-                  }}
-                  title="Open Dedicated Full-Screen Upload Studio"
-                >
-                  <ExternalLink size={13} /> Full Studio
-                </button>
-              </div>
-
-              {uploadError && (
-                <div style={{ fontSize: "10.5px", color: "#fb7185", fontFamily: "var(--font-mono-dash)" }}>
-                  ✕ {uploadError}
-                </div>
-              )}
-            </form>
+              <UploadCloud size={14} />
+              <span>Upload Docs</span>
+            </button>
           </div>
 
           {/* Row 1, Col 3: Conversations & Messages */}
@@ -917,6 +887,189 @@ export default function AdminHomePage() {
           </div>
         </div>
 
+        {/* Customer hallucination reports (written by customers, reviewed by admin) */}
+        <div className="panel" style={{ marginBottom: "14px" }}>
+          <div className="panel-head">
+            <div>
+              <div className="panel-title">Customer hallucination reports</div>
+              <div className="panel-sub">
+                Written by customers from the chat page. Open a report, add a note, then mark it reviewed or dismiss it.
+              </div>
+            </div>
+            <div className="range-pills">
+              {[
+                ["open", `Open (${reportCounts.open})`],
+                ["reviewed", `Reviewed (${reportCounts.reviewed})`],
+                ["dismissed", `Dismissed (${reportCounts.dismissed})`],
+                ["all", "All"],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  className={reportFilter === key ? "active" : ""}
+                  onClick={() => setReportFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {reportsError && (
+            <div style={{ color: "#fb7185", fontSize: "12px", margin: "8px 0" }}>✕ {reportsError}</div>
+          )}
+
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Reported</th>
+                  <th>Customer</th>
+                  <th>What the customer said</th>
+                  <th>Status</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody>
+                {reportsLoading ? (
+                  <tr>
+                    <td colSpan={5} style={{ padding: "30px 10px", textAlign: "center" }}>
+                      <MovingWheelLoader size="md" label="Loading hallucination reports..." />
+                    </td>
+                  </tr>
+                ) : visibleReports.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ color: "var(--text-faint)", padding: "22px 10px", textAlign: "center" }}>
+                      No {reportFilter === "all" ? "" : reportFilter} reports.
+                    </td>
+                  </tr>
+                ) : (
+                  visibleReports.map((r) => {
+                    const open = expandedReportId === r._id;
+                    const noteValue = noteDrafts[r._id] ?? r.adminNote ?? "";
+                    const busy = savingReportId === r._id;
+                    return (
+                      <React.Fragment key={r._id}>
+                        <tr>
+                          <td style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-dim)" }}>
+                            {timeAgo(r.createdAt)}
+                          </td>
+                          <td>
+                            {r.userName || "Customer"}
+                            <div style={{ color: "var(--text-faint)", fontSize: "10.5px" }}>{r.userEmail}</div>
+                          </td>
+                          <td style={{ maxWidth: "420px" }}>
+                            {r.description.length > 120 ? r.description.slice(0, 120) + "…" : r.description}
+                          </td>
+                          <td>
+                            <span className={`health-pill ${reportStatusPill[r.status]}`}>
+                              <span className="health-dot"></span>
+                              {r.status}
+                            </span>
+                          </td>
+                          <td>
+                            <button
+                              className="icon-btn"
+                              onClick={() => setExpandedReportId(open ? null : r._id)}
+                            >
+                              {open ? "Hide" : "Review"}
+                            </button>
+                          </td>
+                        </tr>
+                        {open && (
+                          <tr>
+                            <td colSpan={5} style={{ background: "rgba(255,255,255,0.02)", padding: "14px 16px" }}>
+                              <div style={{ display: "grid", gap: "10px", fontSize: "12.5px" }}>
+                                <div>
+                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>CUSTOMER QUESTION</div>
+                                  <div>{r.question || "—"}</div>
+                                </div>
+                                <div>
+                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>AI ANSWER REPORTED</div>
+                                  <div style={{ whiteSpace: "pre-wrap" }}>{r.answer}</div>
+                                </div>
+                                <div>
+                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>WHAT THE CUSTOMER SAYS IS WRONG</div>
+                                  <div style={{ whiteSpace: "pre-wrap" }}>{r.description}</div>
+                                </div>
+                                <div>
+                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>SOURCES USED</div>
+                                  {(r.citations || []).length === 0
+                                    ? "No documents were cited."
+                                    : r.citations.map((c, i) => (
+                                        <div key={i} style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>
+                                          {c.citationId} {c.docId} · {String(c.source || "").split("/").pop()}
+                                        </div>
+                                      ))}
+                                </div>
+                                <div>
+                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>ADMIN NOTE</div>
+                                  <textarea
+                                    value={noteValue}
+                                    onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [r._id]: e.target.value }))}
+                                    rows={2}
+                                    placeholder="What did you find? Which document needs fixing?"
+                                    style={{
+                                      width: "100%",
+                                      boxSizing: "border-box",
+                                      background: "rgba(255,255,255,0.04)",
+                                      border: "1px solid rgba(255,255,255,0.12)",
+                                      borderRadius: "6px",
+                                      color: "var(--text-dash)",
+                                      padding: "8px 10px",
+                                      fontFamily: "inherit",
+                                    }}
+                                  />
+                                </div>
+                                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                                  <button
+                                    className="icon-btn"
+                                    disabled={busy}
+                                    onClick={() => saveReport(r._id, { status: "reviewed", adminNote: noteValue })}
+                                  >
+                                    {busy ? "Saving…" : "Mark reviewed"}
+                                  </button>
+                                  <button
+                                    className="icon-btn"
+                                    disabled={busy}
+                                    onClick={() => saveReport(r._id, { status: "dismissed", adminNote: noteValue })}
+                                  >
+                                    Dismiss
+                                  </button>
+                                  {r.status !== "open" && (
+                                    <button
+                                      className="icon-btn"
+                                      disabled={busy}
+                                      onClick={() => saveReport(r._id, { status: "open", adminNote: noteValue })}
+                                    >
+                                      Reopen
+                                    </button>
+                                  )}
+                                  <button
+                                    className="icon-btn"
+                                    disabled={busy}
+                                    onClick={() => saveReport(r._id, { adminNote: noteValue })}
+                                  >
+                                    Save note only
+                                  </button>
+                                  {r.reviewedAt && (
+                                    <span style={{ color: "var(--text-faint)", fontSize: "11px" }}>
+                                      {r.status} by {r.reviewedBy || "admin"} · {timeAgo(r.reviewedAt)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         {/* Section 4: Failing Documents Table */}
         <div className="panel">
           <div className="panel-head">
@@ -1018,19 +1171,7 @@ export default function AdminHomePage() {
           Live telemetry: <code>GET /conversations/analytics/daily</code> •{" "}
           <code>GET /conversations/analytics/failing-documents</code>
         </div>
-        <div className="foot-note">
-          Live telemetry: <code>GET /conversations/analytics/daily</code> •{" "}
-          <code>GET /conversations/analytics/failing-documents</code>
-        </div>
       </div>
-
-      {/* Floating Toast Notification */}
-      {toastMessage && (
-        <div className="floating-toast-notification">
-          <CheckCircle size={18} color="#4ade80" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
     </div>
   );
 }

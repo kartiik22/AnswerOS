@@ -3,13 +3,15 @@ import { useSelector, useDispatch } from "react-redux";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { logout, setCredentials } from "../store/authSlice";
 import { authAPI, chatAPI, conversationAPI } from "../api/api";
+import usePageTitle from "../hooks/usePageTitle";
 import {
   LogOut,
   Send,
   Sparkles,
   BookOpen,
-  ThumbsUp,
-  ThumbsDown,
+  Star,
+  Flag,
+  X,
   User,
   Plus,
   MessageSquare,
@@ -24,6 +26,7 @@ export default function UserHomePage() {
   const { user, token } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  usePageTitle("Knowledge Assistant");
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Current active conversation from URL parameter
@@ -38,6 +41,14 @@ export default function UserHomePage() {
   const [inputQuery, setInputQuery] = useState("");
   const [sending, setSending] = useState(false);
   const [feedbackSuccess, setFeedbackSuccess] = useState({});
+  const [feedbackPending, setFeedbackPending] = useState({});
+  const [feedbackError, setFeedbackError] = useState({});
+  const [hoverRating, setHoverRating] = useState({});
+  const [reportedIds, setReportedIds] = useState({});
+  const [reportTarget, setReportTarget] = useState(null);
+  const [reportText, setReportText] = useState("");
+  const [reportSubmitting, setReportSubmitting] = useState(false);
+  const [reportError, setReportError] = useState("");
   const messagesEndRef = useRef(null);
 
   // 1. Fetch userdetails on initial page mount (Hits /auth/userdetails)
@@ -102,6 +113,10 @@ export default function UserHomePage() {
       setLoadingMessages(true);
       const res = await conversationAPI.getMessages(id);
       const msgs = res.data?.messages || [];
+      setFeedbackSuccess(res.data?.ratings || {});
+      setReportedIds(
+        Object.fromEntries((res.data?.reportedMessageIds || []).map((mid) => [mid, true]))
+      );
       setChatHistory(
         msgs.map((m) => ({
           sender: m.senderType,
@@ -198,17 +213,70 @@ export default function UserHomePage() {
     }
   };
 
-  const handleFeedback = async (messageId, convoId, rating, isHallucination = false) => {
+  const handleRate = async (messageId, convoId, rating) => {
+    if (feedbackPending[messageId] || feedbackSuccess[messageId]) return;
+    setFeedbackPending((prev) => ({ ...prev, [messageId]: rating }));
+    setFeedbackError((prev) => ({ ...prev, [messageId]: "" }));
     try {
-      await conversationAPI.submitFeedback({
+      const res = await conversationAPI.submitFeedback({
         conversationId: convoId,
-        messageId: messageId,
-        rating: rating,
-        isHallucination: isHallucination,
+        messageId,
+        rating,
       });
-      setFeedbackSuccess((prev) => ({ ...prev, [messageId]: rating }));
+      const saved = res.data?.feedback?.rating || rating;
+      setFeedbackSuccess((prev) => ({ ...prev, [messageId]: saved }));
     } catch (err) {
-      console.error("Feedback error:", err);
+      console.error("Rating error:", err);
+      setFeedbackError((prev) => ({
+        ...prev,
+        [messageId]: err.response?.data?.error || "Could not record rating. Try again.",
+      }));
+    } finally {
+      setFeedbackPending((prev) => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+    }
+  };
+
+  const openReportModal = (item) => {
+    setReportTarget(item);
+    setReportText("");
+    setReportError("");
+  };
+
+  const closeReportModal = () => {
+    if (reportSubmitting) return;
+    setReportTarget(null);
+  };
+
+  const submitReport = async (e) => {
+    e.preventDefault();
+    const description = reportText.trim();
+    if (description.length < 10) {
+      setReportError("Please describe the problem in at least 10 characters.");
+      return;
+    }
+    setReportSubmitting(true);
+    setReportError("");
+    try {
+      await conversationAPI.submitHallucinationReport({
+        conversationId: activeConvoId,
+        messageId: reportTarget.messageId,
+        description,
+      });
+      setReportedIds((prev) => ({ ...prev, [reportTarget.messageId]: true }));
+      setReportTarget(null);
+    } catch (err) {
+      if (err.response?.status === 409) {
+        setReportedIds((prev) => ({ ...prev, [reportTarget.messageId]: true }));
+        setReportTarget(null);
+      } else {
+        setReportError(err.response?.data?.error || "Could not send the report. Try again.");
+      }
+    } finally {
+      setReportSubmitting(false);
     }
   };
 
@@ -222,6 +290,8 @@ export default function UserHomePage() {
       {/* Top Header */}
       <header className="navbar">
         <div className="nav-brand">
+          <img src="/logo.svg" alt="AnswerOS logo" className="nav-logo-img" />
+          <span className="nav-app-name">AnswerOS</span>
           <div className="nav-badge-user">USER PORTAL</div>
           <span className="brand-text">Enterprise Knowledge Assistant</span>
         </div>
@@ -383,22 +453,48 @@ export default function UserHomePage() {
                       {/* Feedback buttons */}
                       {item.sender === "ai" && item.messageId && (
                         <div className="feedback-bar">
-                          <span className="feedback-label">Was this response helpful?</span>
-                          <button
-                            className={`btn-rate ${feedbackSuccess[item.messageId] === 5 ? "active-like" : ""}`}
-                            onClick={() => handleFeedback(item.messageId, activeConvoId, 5)}
+                          <span className="feedback-label">Rate this answer</span>
+                          <div
+                            className="star-rating"
+                            onMouseLeave={() => setHoverRating((prev) => ({ ...prev, [item.messageId]: 0 }))}
                           >
-                            <ThumbsUp size={14} /> Helpful
-                          </button>
-                          <button
-                            className={`btn-rate ${feedbackSuccess[item.messageId] === 1 ? "active-dislike" : ""}`}
-                            onClick={() => handleFeedback(item.messageId, activeConvoId, 1, true)}
-                          >
-                            <ThumbsDown size={14} /> Inaccurate
-                          </button>
-                          {feedbackSuccess[item.messageId] && (
-                            <span className="feedback-done">✓ Recorded</span>
+                            {[1, 2, 3, 4, 5].map((n) => {
+                              const rated = feedbackSuccess[item.messageId] || 0;
+                              const shown = hoverRating[item.messageId] || rated;
+                              return (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  className={`star-btn ${n <= shown ? "filled" : ""}`}
+                                  disabled={!!feedbackPending[item.messageId] || !!rated}
+                                  aria-label={`${n} star${n > 1 ? "s" : ""}`}
+                                  onMouseEnter={() => setHoverRating((prev) => ({ ...prev, [item.messageId]: n }))}
+                                  onClick={() => handleRate(item.messageId, activeConvoId, n)}
+                                >
+                                  <Star size={18} />
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {feedbackPending[item.messageId] && (
+                            <span className="feedback-pending">
+                              <span className="mini-spinner" /> Recording…
+                            </span>
                           )}
+                          {feedbackSuccess[item.messageId] && (
+                            <span className="feedback-done">✓ Recorded · {feedbackSuccess[item.messageId]}/5</span>
+                          )}
+                          {feedbackError[item.messageId] && (
+                            <span className="feedback-error">✕ {feedbackError[item.messageId]}</span>
+                          )}
+                          <button
+                            type="button"
+                            className={`btn-rate btn-report ${reportedIds[item.messageId] ? "active-report" : ""}`}
+                            disabled={!!reportedIds[item.messageId]}
+                            onClick={() => openReportModal(item)}
+                          >
+                            <Flag size={14} /> {reportedIds[item.messageId] ? "Reported" : "Report hallucination"}
+                          </button>
                         </div>
                       )}
                     </div>
@@ -429,6 +525,62 @@ export default function UserHomePage() {
           )}
         </main>
       </div>
+
+      {reportTarget && (
+        <div className="report-modal-overlay" onClick={closeReportModal}>
+          <form
+            className="report-modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={submitReport}
+          >
+            <div className="report-modal-head">
+              <div>
+                <h3>Report a hallucination</h3>
+                <p>Tell us what is wrong or made up in this answer. An admin will review it.</p>
+              </div>
+              <button type="button" className="report-modal-close" onClick={closeReportModal} aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="report-modal-answer">
+              <span>Answer you are reporting</span>
+              <p>{reportTarget.content}</p>
+            </div>
+
+            <label className="report-modal-label" htmlFor="report-description">
+              What is wrong with this answer?
+            </label>
+            <textarea
+              id="report-description"
+              value={reportText}
+              onChange={(e) => setReportText(e.target.value)}
+              placeholder="Example: The answer says refunds take 30 days, but our policy document says 7 days."
+              rows={5}
+              maxLength={2000}
+              autoFocus
+            />
+            <div className="report-modal-count">{reportText.trim().length}/2000 (min 10)</div>
+
+            {reportError && <div className="feedback-error">✕ {reportError}</div>}
+
+            <div className="report-modal-actions">
+              <button type="button" className="btn-rate" onClick={closeReportModal} disabled={reportSubmitting}>
+                Cancel
+              </button>
+              <button type="submit" className="btn-send" disabled={reportSubmitting}>
+                {reportSubmitting ? (
+                  <>
+                    <span className="mini-spinner" /> Sending…
+                  </>
+                ) : (
+                  "Send report"
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

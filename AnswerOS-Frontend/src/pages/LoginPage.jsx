@@ -3,11 +3,13 @@ import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { authAPI } from "../api/api";
 import { setCredentials } from "../store/authSlice";
+import usePageTitle from "../hooks/usePageTitle";
 import { ShieldCheck, UserCheck, Lock, Mail, AlertCircle, ArrowRight, Sparkles, Building } from "lucide-react";
 
 export default function LoginPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  usePageTitle("Sign in");
 
   // Separate states for Common User and Admin cards
   const [commonEmail, setCommonEmail] = useState("john.doe12@example.com");
@@ -85,6 +87,7 @@ export default function LoginPage() {
       <div className="glow-orb glow-orb-2"></div>
 
       <header className="login-header">
+        <img src="/logo.svg" alt="AnswerOS logo" className="login-logo-img" />
         <div className="badge">
           <Sparkles size={14} className="badge-icon" /> Enterprise AI Platform
         </div>

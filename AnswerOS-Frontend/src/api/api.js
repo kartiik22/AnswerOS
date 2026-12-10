@@ -1,7 +1,7 @@
 ﻿import axios from "axios";
 
 // Automatically use Vercel/Production URL or fallback to localhost for development
-const API_BASE_URL =
+export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "https://answer-os-dusky.vercel.app";
 
 const API = axios.create({
@@ -37,6 +37,10 @@ export const conversationAPI = {
   getMessages: (convoId) => API.get(`/conversations/${convoId}/messages`),
   endConversation: (convoId, data) => API.post(`/conversations/${convoId}/end`, data),
   submitFeedback: (payload) => API.post("/conversations/feedback", payload),
+  submitHallucinationReport: (payload) => API.post("/conversations/hallucination-reports", payload),
+  getHallucinationReports: (status) =>
+    API.get("/conversations/hallucination-reports", { params: status ? { status } : {} }),
+  updateHallucinationReport: (id, payload) => API.patch(`/conversations/hallucination-reports/${id}`, payload),
   getDailyAnalytics: () => API.get("/conversations/analytics/daily"),
   getFailingDocuments: () => API.get("/conversations/analytics/failing-documents"),
 };
