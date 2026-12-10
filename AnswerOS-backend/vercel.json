@@ -3,6 +3,10 @@
     {
       "path": "/cron/kafka-keepalive",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/cron/seed-demo-data",
+      "schedule": "0 7 */3 * *"
     }
   ]
 }

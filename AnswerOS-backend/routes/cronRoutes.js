@@ -1,5 +1,7 @@
 const express = require("express");
 const { produceKeepalivePing } = require("../config/kafka");
+const { connectDB } = require("../config/db");
+const { seedDemoData } = require("../services/demoSeed");
 
 const router = express.Router();
 
@@ -32,6 +34,35 @@ router.get("/kafka-keepalive", async (req, res) => {
     });
   } catch (err) {
     console.error("Kafka keepalive failed:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Vercel Cron → GET /cron/seed-demo-data (every 3 days)
+ * Adds a few sample conversations with star ratings and hallucination reports
+ * so the admin dashboard always has data. Rows are tagged isDemo and pruned after 45 days.
+ * Opt-in: does nothing unless DEMO_SEED_ENABLED=true. Add ?force=1 to bypass the 20h guard.
+ */
+router.get("/seed-demo-data", async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (secret) {
+    const auth = req.headers.authorization || "";
+    if (auth !== `Bearer ${secret}`) {
+      return res.status(401).json({ error: "Unauthorized cron request" });
+    }
+  }
+
+  if (process.env.DEMO_SEED_ENABLED !== "true") {
+    return res.json({ ok: true, skipped: "DEMO_SEED_ENABLED is not 'true'" });
+  }
+
+  try {
+    await connectDB();
+    const result = await seedDemoData({ force: req.query.force === "1" });
+    res.json({ ok: true, at: new Date().toISOString(), ...result });
+  } catch (err) {
+    console.error("Demo seed failed:", err.message);
     res.status(500).json({ error: err.message });
   }
 });

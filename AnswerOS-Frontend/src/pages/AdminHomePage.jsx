@@ -2,6 +2,7 @@
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { logout } from "../store/authSlice";
+import { setRange as setRangeAction, setDashboardData, upsertReport } from "../store/dashboardSlice";
 import usePageTitle from "../hooks/usePageTitle";
 import { conversationAPI, API_BASE_URL } from "../api/api";
 import {
@@ -59,15 +60,16 @@ export default function AdminHomePage() {
   const navigate = useNavigate();
   usePageTitle("Admin Dashboard");
 
-  // Range controller state
-  const [range, setRange] = useState("30"); // 7, 14, 30, all
-  const [dailyData, setDailyData] = useState([]);
-  const [failingDocs, setFailingDocs] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [isSimulated, setIsSimulated] = useState(false);
+  // Dashboard data is saved in the store (and localStorage), so coming back shows it instantly
+  const dashboard = useSelector((state) => state.dashboard);
+  const userKey = user?.id || user?.email || "admin";
+  const cacheOwned = dashboard.userKey === userKey && !!dashboard.daily;
+  const range = dashboard.range; // "7" | "14" | "30" | "all"
+  const setRange = (key) => dispatch(setRangeAction(key));
 
-  const [reports, setReports] = useState([]);
-  const [reportsLoading, setReportsLoading] = useState(true);
+  const [simulated, setSimulated] = useState(null); // only used when the API is unreachable and nothing is saved
+  const [fetching, setFetching] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [reportsError, setReportsError] = useState("");
   const [reportFilter, setReportFilter] = useState("open");
   const [expandedReportId, setExpandedReportId] = useState(null);
@@ -82,29 +84,90 @@ export default function AdminHomePage() {
     }
   })();
 
-  useEffect(() => {
-    loadData();
-    loadReports();
-  }, []);
+  const requestSeq = useRef(0);
 
-  const loadReports = async () => {
-    try {
-      setReportsLoading(true);
-      setReportsError("");
-      const res = await conversationAPI.getHallucinationReports();
-      setReports(res.data.reports || []);
-    } catch (err) {
-      setReportsError(err.response?.data?.error || "Could not load hallucination reports.");
-    } finally {
-      setReportsLoading(false);
+  const buildSimulated = () => {
+    const rows = [];
+    const today = new Date();
+    for (let i = 89; i >= 0; i--) {
+      const d = new Date(today);
+      d.setUTCDate(d.getUTCDate() - i);
+      const total = Math.floor(Math.random() * 20) + 15;
+      const resolved = Math.floor(total * 0.8);
+      const totalMsgs = total * 4;
+      const totalTokens = totalMsgs * 300;
+      rows.push({
+        date: d.toISOString().slice(0, 10),
+        totalConversations: total,
+        resolvedConversations: resolved,
+        unresolvedConversations: total - resolved,
+        totalMessages: totalMsgs,
+        totalFeedbacks: Math.floor(total * 0.4),
+        averageRating: +(3.8 + Math.random() * 1.1).toFixed(2),
+        hallucinationReports: Math.random() < 0.25 ? 1 : 0,
+        totalTokens,
+        totalCost: +(totalTokens * 0.0000008).toFixed(4),
+      });
     }
+    return {
+      daily: { 7: rows.slice(-7), 14: rows.slice(-14), 30: rows.slice(-30), all: rows },
+      failing: { 7: [], 14: [], 30: [], all: [] },
+    };
   };
+
+  // One round of requests fills every range (7d, 14d, 30d, all time), so switching ranges needs no new call
+  const refreshDashboard = async () => {
+    const seq = ++requestSeq.current;
+    setFetching(true);
+    setLoadError("");
+    setReportsError("");
+    const [daily, failing, reps] = await Promise.allSettled([
+      conversationAPI.getDailyAnalytics(),
+      conversationAPI.getFailingDocuments(),
+      conversationAPI.getHallucinationReports(),
+    ]);
+    if (seq !== requestSeq.current) return;
+
+    const dailyRanges = daily.status === "fulfilled" ? daily.value.data?.ranges : null;
+    const failingRanges = failing.status === "fulfilled" ? failing.value.data?.ranges : null;
+
+    if (dailyRanges && failingRanges) {
+      dispatch(
+        setDashboardData({
+          userKey,
+          daily: dailyRanges,
+          failing: failingRanges,
+          reports: reps.status === "fulfilled" ? reps.value.data?.reports || [] : undefined,
+        })
+      );
+      setSimulated(null);
+    } else if (cacheOwned) {
+      setLoadError("Could not refresh. Showing saved data.");
+    } else {
+      console.warn("Analytics API unavailable or outdated, using simulated data:", daily, failing);
+      setSimulated(buildSimulated());
+    }
+    if (reps.status === "rejected") {
+      setReportsError(reps.reason?.response?.data?.error || "Could not load hallucination reports.");
+    }
+    setFetching(false);
+  };
+
+  useEffect(() => {
+    const fresh = cacheOwned && dashboard.fetchedAt && Date.now() - dashboard.fetchedAt < 60000;
+    if (fresh) {
+      setFetching(false);
+    } else {
+      refreshDashboard();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const saveReport = async (id, payload) => {
     try {
       setSavingReportId(id);
       const res = await conversationAPI.updateHallucinationReport(id, payload);
-      setReports((prev) => prev.map((r) => (r._id === id ? res.data.report : r)));
+      dispatch(upsertReport(res.data.report));
     } catch (err) {
       setReportsError(err.response?.data?.error || "Could not update the report.");
     } finally {
@@ -112,101 +175,47 @@ export default function AdminHomePage() {
     }
   };
 
-  const loadData = async () => {
-    try {
-      setLoading(true);
-      const [resDaily, resFailing] = await Promise.all([
-        conversationAPI.getDailyAnalytics(),
-        conversationAPI.getFailingDocuments(),
-      ]);
-      const fetched = resDaily.data.analytics || [];
-      fetched.sort((a, b) => a.date.localeCompare(b.date));
-      setDailyData(fetched);
-      setFailingDocs(resFailing.data.failingDocs || []);
-      setIsSimulated(false);
-    } catch (err) {
-      console.warn("Falling back to simulated data:", err);
-      // Fallback generator
-      const mockDaily = [];
-      const today = new Date();
-      for (let i = 30; i >= 0; i--) {
-        const d = new Date(today);
-        d.setDate(d.getDate() - i);
-        const iso = d.toISOString().slice(0, 10);
-        const total = Math.floor(Math.random() * 20) + 15;
-        const resolved = Math.floor(total * 0.8);
-        const unresolved = total - resolved;
-        const totalMsgs = total * 4;
-        const totalTokens = totalMsgs * 300;
-        mockDaily.push({
-          date: iso,
-          totalConversations: total,
-          resolvedConversations: resolved,
-          unresolvedConversations: unresolved,
-          totalMessages: totalMsgs,
-          totalFeedbacks: Math.floor(total * 0.4),
-          averageRating: +(3.8 + Math.random() * 1.1).toFixed(2),
-          hallucinationReports: Math.random() < 0.25 ? 1 : 0,
-          totalTokens,
-          totalCost: +(totalTokens * 0.0000008).toFixed(4),
-        });
-      }
-      setDailyData(mockDaily);
-      setIsSimulated(true);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const source = cacheOwned ? dashboard : simulated;
+  const isSimulated = !cacheOwned && !!simulated;
+  const loading = fetching && !cacheOwned && !simulated;
+  const reportsLoading = loading;
+  const failingDocs = source?.failing?.[range] || [];
+
+  // Reports inside the selected window (reports are saved once, filtered here)
+  const windowStartMs = (() => {
+    if (range === "all") return 0;
+    const d = new Date();
+    d.setUTCHours(0, 0, 0, 0);
+    d.setUTCDate(d.getUTCDate() - (parseInt(range, 10) - 1));
+    return d.getTime();
+  })();
+  const reports = (cacheOwned ? dashboard.reports : []).filter(
+    (r) => !windowStartMs || new Date(r.createdAt).getTime() >= windowStartMs
+  );
 
   const handleLogout = () => {
     dispatch(logout());
     navigate("/login");
   };
 
-  // Filter daily rows by calendar window (last N days, missing days = zeros)
-  const filteredDaily = () => {
-    if (range === "all") return dailyData;
-    const n = parseInt(range, 10);
-    const byDate = new Map(dailyData.map((r) => [r.date, r]));
-    const rows = [];
-    for (let i = n - 1; i >= 0; i--) {
-      const d = new Date();
-      d.setUTCDate(d.getUTCDate() - i);
-      const iso = d.toISOString().slice(0, 10);
-      rows.push(
-        byDate.get(iso) || {
-          date: iso,
-          totalConversations: 0,
-          resolvedConversations: 0,
-          unresolvedConversations: 0,
-          totalMessages: 0,
-          totalFeedbacks: 0,
-          averageRating: 0,
-          hallucinationReports: 0,
-          totalTokens: 0,
-          totalCost: 0,
-        }
-      );
-    }
-    return rows;
-  };
-
-  const currentRows = filteredDaily();
+  // Rows for the selected window (one row per calendar day), already prepared by the API
+  const currentRows = source?.daily?.[range] || [];
   const rangeLabel = range === "all" ? "all" : `${range}d`;
 
   // Helper calculations
   const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
-  const avg = (rows, key) => {
-    const rated = rows.filter((r) => (r[key] || 0) > 0);
-    return rated.length ? sum(rated, key) / rated.length : 0;
-  };
-
   const totalConv = sum(currentRows, "totalConversations");
   const resolvedConv = sum(currentRows, "resolvedConversations");
   const resRate = totalConv ? (resolvedConv / totalConv) * 100 : 0;
   const totalMsgs = sum(currentRows, "totalMessages");
   const msgDensity = totalConv ? totalMsgs / totalConv : 0;
-  const avgRating = avg(currentRows, "averageRating");
+  // Weighted by number of ratings, so a day with 1 rating does not count like a day with 50
+  const ratedCount = sum(currentRows, "totalFeedbacks");
+  const avgRating = ratedCount
+    ? currentRows.reduce((a, r) => a + (r.averageRating || 0) * (r.totalFeedbacks || 0), 0) / ratedCount
+    : 0;
+  // totalMessages counts the question and the answer, so one query = 2 messages
+  const totalQueries = Math.floor(totalMsgs / 2);
   const totalTokens = sum(currentRows, "totalTokens");
   const totalCost = sum(currentRows, "totalCost");
   const hallucTotal = sum(currentRows, "hallucinationReports");
@@ -434,8 +443,13 @@ export default function AdminHomePage() {
           <div className="topbar-center-group">
             <span className="status-chip">
               <span className={`status-dot ${isSimulated ? "mock" : ""}`}></span>
-              <span>{isSimulated ? "simulated telemetry" : `live · ${apiHost}`}</span>
+              <span>{isSimulated ? "simulated telemetry" : `live · ${apiHost}${fetching && cacheOwned ? " · updating…" : ""}`}</span>
             </span>
+            {loadError && (
+              <span style={{ color: "#fbbf24", fontSize: "12px", fontFamily: "var(--font-mono-dash)" }}>
+                ⚠ {loadError}
+              </span>
+            )}
 
             <div className="range-pills">
               <button
@@ -742,7 +756,7 @@ export default function AdminHomePage() {
             ) : (
               <>
                 <div className="kpi-value">
-                  {(totalMsgs / Math.max(1, currentRows.length)).toFixed(0)}
+                  {(totalQueries / Math.max(1, currentRows.length)).toFixed(0)}
                   <span className="unit">queries/day</span>
                 </div>
             <span className="kpi-delta up">
@@ -767,14 +781,17 @@ export default function AdminHomePage() {
             <div className="panel-head">
               <div>
                 <div className="panel-title">Conversation traffic</div>
-                <div className="panel-sub">Daily volume of active sessions &amp; total queries</div>
+                <div className="panel-sub">Conversations per day: total, resolved and unresolved</div>
               </div>
               <div className="legend-row">
                 <span>
-                  <span className="legend-dot" style={{ background: "#5eead4" }}></span>Messages
+                  <span className="legend-dot" style={{ background: "#5eead4" }}></span>Total
                 </span>
                 <span>
-                  <span className="legend-dot" style={{ background: "#60a5fa" }}></span>Sessions
+                  <span className="legend-dot" style={{ background: "#4ade80" }}></span>Resolved
+                </span>
+                <span>
+                  <span className="legend-dot" style={{ background: "#fb7185" }}></span>Unresolved
                 </span>
               </div>
             </div>
@@ -860,14 +877,14 @@ export default function AdminHomePage() {
             <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "8px", padding: "12px 14px" }}>
               <div style={{ fontSize: "11px", color: "var(--text-faint-dash)", fontFamily: "var(--font-mono-dash)" }}>FLAGGED QUERIES</div>
               <div style={{ fontSize: "22px", fontWeight: "700", color: "#4ade80", marginTop: "4px" }}>
-                {hallucTotal} <span style={{ fontSize: "12px", color: "var(--text-dim-dash)", fontWeight: "normal" }}>/ {totalMsgs} msgs</span>
+                {hallucTotal} <span style={{ fontSize: "12px", color: "var(--text-dim-dash)", fontWeight: "normal" }}>/ {totalQueries} queries</span>
               </div>
             </div>
 
             <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "8px", padding: "12px 14px" }}>
               <div style={{ fontSize: "11px", color: "var(--text-faint-dash)", fontFamily: "var(--font-mono-dash)" }}>FAITHFULNESS SCORE</div>
               <div style={{ fontSize: "22px", fontWeight: "700", color: "#5eead4", marginTop: "4px" }}>
-                {totalMsgs > 0 ? (((totalMsgs - hallucTotal) / totalMsgs) * 100).toFixed(1) : "100.0"}%
+                {totalQueries > 0 ? (Math.max(0, (totalQueries - hallucTotal) / totalQueries) * 100).toFixed(1) : "100.0"}%
               </div>
             </div>
 
@@ -955,6 +972,20 @@ export default function AdminHomePage() {
                           </td>
                           <td>
                             {r.userName || "Customer"}
+                            {r.isDemo && (
+                              <span
+                                style={{
+                                  marginLeft: "6px",
+                                  fontSize: "9.5px",
+                                  padding: "1px 5px",
+                                  borderRadius: "4px",
+                                  border: "1px solid rgba(167,139,250,0.5)",
+                                  color: "#a78bfa",
+                                }}
+                              >
+                                DEMO
+                              </span>
+                            )}
                             <div style={{ color: "var(--text-faint)", fontSize: "10.5px" }}>{r.userEmail}</div>
                           </td>
                           <td style={{ maxWidth: "420px" }}>

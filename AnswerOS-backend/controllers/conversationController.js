@@ -10,10 +10,57 @@ const {
   HallucinationReport,
   CommonUser,
 } = require("../models");
+const { recomputeDayRating } = require("../services/ratingStats");
 
 // Get today's date in YYYY-MM-DD format
 function getTodayString() {
   return new Date().toISOString().split("T")[0];
+}
+
+// Date helpers for dashboard ranges (UTC days, same as getTodayString)
+function utcDay(offsetDays = 0) {
+  return new Date(Date.now() - offsetDays * 86400000).toISOString().split("T")[0];
+}
+
+/**
+ * ?range=7|14|30|all  (also any whole number 1-365). Default 30.
+ * "7" means today plus the 6 days before it (7 calendar days).
+ */
+function resolveRange(rangeParam) {
+  const raw = rangeParam === undefined || rangeParam === "" ? "30" : String(rangeParam).toLowerCase();
+  if (raw === "all") {
+    return { key: "all", days: null, from: null, to: utcDay(0) };
+  }
+  const days = Number(raw);
+  if (!Number.isInteger(days) || days < 1 || days > 365) {
+    return { error: "range must be a whole number from 1 to 365, or 'all'." };
+  }
+  return { key: String(days), days, from: utcDay(days - 1), to: utcDay(0) };
+}
+
+const EMPTY_DAY = {
+  totalConversations: 0,
+  resolvedConversations: 0,
+  unresolvedConversations: 0,
+  totalMessages: 0,
+  totalFeedbacks: 0,
+  ratingSum: 0,
+  averageRating: 0,
+  hallucinationReports: 0,
+  totalTokens: 0,
+  totalCost: 0,
+};
+
+const BUNDLE_RANGES = ["7", "14", "30", "all"];
+
+/** One row per calendar day (zero rows for missing days), oldest first. */
+function windowRows(rowsByDate, days) {
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const date = utcDay(i);
+    out.push(rowsByDate.get(date) || { date, ...EMPTY_DAY });
+  }
+  return out;
 }
 
 function mongoDiagnostics() {
@@ -273,24 +320,9 @@ async function submitFeedback(req, res) {
       comment,
     });
 
-    // Daily analytics: running sum + count -> average is always calculated, never guessed
-    await AnalyticsDaily.findOneAndUpdate(
-      { date: getTodayString() },
-      [
-        {
-          $set: {
-            totalFeedbacks: { $add: [{ $ifNull: ["$totalFeedbacks", 0] }, 1] },
-            ratingSum: { $add: [{ $ifNull: ["$ratingSum", 0] }, numRating] },
-          },
-        },
-        {
-          $set: {
-            averageRating: { $round: [{ $divide: ["$ratingSum", "$totalFeedbacks"] }, 2] },
-          },
-        },
-      ],
-      { upsert: true, returnDocument: "after", updatePipeline: true, timestamps: false }
-    );
+    // Daily analytics: count, sum and average are recalculated from the real ratings of
+    // the day (never a blind "+1"), so they can not drift out of sync.
+    await recomputeDayRating(getTodayString());
 
     await bumpFailingDocuments(message, { negative: numRating <= 2, hallucination: false });
 
@@ -384,13 +416,20 @@ async function createHallucinationReport(req, res) {
 async function getHallucinationReports(req, res) {
   const endpoint = "GET /conversations/hallucination-reports";
   try {
+    const range = resolveRange(req.query.range === undefined ? "all" : req.query.range);
+    if (range.error) {
+      return res.status(400).json({ error: range.error });
+    }
     await ensureMongoReady(endpoint);
     const filter = {};
     if (["open", "reviewed", "dismissed"].includes(req.query.status)) {
       filter.status = req.query.status;
     }
+    if (range.from) {
+      filter.createdAt = { $gte: new Date(`${range.from}T00:00:00.000Z`) };
+    }
     const reports = await HallucinationReport.find(filter).sort({ createdAt: -1 }).limit(200);
-    res.json({ ok: true, reports });
+    res.json({ ok: true, range: range.key, reports });
   } catch (err) {
     res.status(500).json(analyticsErrorResponse(endpoint, req, err));
   }
@@ -424,19 +463,72 @@ async function updateHallucinationReport(req, res) {
   }
 }
 
-// GET /conversations/analytics/daily - Get daily metrics (Admin or general)
+// GET /conversations/analytics/daily?range=7|14|30|all
+// Returns one row per calendar day in the window (missing days are zero rows), oldest first.
 async function getDailyAnalytics(req, res) {
   const endpoint = "GET /conversations/analytics/daily";
   try {
-    logger.api(`${endpoint} start`, JSON.stringify({ userId: req.user?.id, mongo: mongoDiagnostics() }));
+    // No ?range= -> ONE call returns every dashboard window: { "7": rows, "14": rows, "30": rows, "all": rows }
+    if (req.query.range === undefined) {
+      logger.api(`${endpoint} (bundle) start`, JSON.stringify({ userId: req.user?.id, mongo: mongoDiagnostics() }));
+      await ensureMongoReady(endpoint);
+
+      const all = await AnalyticsDaily.find({}).sort({ date: 1 }).limit(1000).lean();
+      const byDate = new Map(all.map((row) => [row.date, row]));
+      const ranges = {
+        7: windowRows(byDate, 7),
+        14: windowRows(byDate, 14),
+        30: windowRows(byDate, 30),
+        all,
+      };
+      logger.api(
+        `${endpoint} (bundle) ok`,
+        JSON.stringify({ rows: all.length, userId: req.user?.id, mongo: mongoDiagnostics() })
+      );
+      return res.json({ ok: true, to: utcDay(0), ranges });
+    }
+
+    const range = resolveRange(req.query.range);
+    if (range.error) {
+      return res.status(400).json({ error: range.error });
+    }
+
+    logger.api(
+      `${endpoint} start`,
+      JSON.stringify({ range: range.key, from: range.from, to: range.to, userId: req.user?.id, mongo: mongoDiagnostics() })
+    );
     await ensureMongoReady(endpoint);
 
-    const analytics = await AnalyticsDaily.find().sort({ date: -1 }).limit(365);
+    const query = range.from ? { date: { $gte: range.from, $lte: range.to } } : {};
+    const found = await AnalyticsDaily.find(query).sort({ date: 1 }).limit(range.days || 1000).lean();
+
+    let analytics = found;
+    if (range.days) {
+      const byDate = new Map(found.map((row) => [row.date, row]));
+      analytics = [];
+      for (let i = range.days - 1; i >= 0; i--) {
+        const date = utcDay(i);
+        analytics.push(byDate.get(date) || { date, ...EMPTY_DAY });
+      }
+    }
+
     logger.api(
       `${endpoint} ok`,
-      JSON.stringify({ count: analytics.length, userId: req.user?.id, mongo: mongoDiagnostics() })
+      JSON.stringify({
+        range: range.key,
+        rows: analytics.length,
+        withData: found.length,
+        userId: req.user?.id,
+        mongo: mongoDiagnostics(),
+      })
     );
-    res.json({ ok: true, analytics });
+    res.json({
+      ok: true,
+      range: range.key,
+      from: range.from || (analytics[0] && analytics[0].date) || null,
+      to: range.to,
+      analytics,
+    });
   } catch (err) {
     res.status(500).json(analyticsErrorResponse(endpoint, req, err));
   }
@@ -447,16 +539,43 @@ async function getFailingDocuments(req, res) {
   const endpoint = "GET /conversations/analytics/failing-documents";
   try {
     logger.api(`${endpoint} start`, JSON.stringify({ userId: req.user?.id, mongo: mongoDiagnostics() }));
+    // No ?range= -> one call returns every window: { "7": docs, "14": docs, "30": docs, "all": docs }
+    if (req.query.range === undefined) {
+      await ensureMongoReady(endpoint);
+      const everything = await DocumentAnalytics.find({ failureScore: { $gt: 0 } })
+        .sort({ failureScore: -1 })
+        .limit(500)
+        .lean();
+      const ranges = {};
+      for (const key of BUNDLE_RANGES) {
+        const r = resolveRange(key);
+        const since = r.from ? new Date(`${r.from}T00:00:00.000Z`) : null;
+        ranges[key] = everything
+          .filter((d) => !since || (d.lastReportedAt && new Date(d.lastReportedAt) >= since))
+          .slice(0, 50);
+      }
+      logger.api(`${endpoint} (bundle) ok`, JSON.stringify({ docs: everything.length, userId: req.user?.id }));
+      return res.json({ ok: true, ranges });
+    }
+
+    const range = resolveRange(req.query.range);
+    if (range.error) {
+      return res.status(400).json({ error: range.error });
+    }
     await ensureMongoReady(endpoint);
 
-    const failingDocs = await DocumentAnalytics.find({ failureScore: { $gt: 0 } })
+    const filter = { failureScore: { $gt: 0 } };
+    if (range.from) {
+      filter.lastReportedAt = { $gte: new Date(`${range.from}T00:00:00.000Z`) };
+    }
+    const failingDocs = await DocumentAnalytics.find(filter)
       .sort({ failureScore: -1 })
       .limit(50);
     logger.api(
       `${endpoint} ok`,
       JSON.stringify({ count: failingDocs.length, userId: req.user?.id, mongo: mongoDiagnostics() })
     );
-    res.json({ ok: true, failingDocs });
+    res.json({ ok: true, range: range.key, failingDocs });
   } catch (err) {
     res.status(500).json(analyticsErrorResponse(endpoint, req, err));
   }

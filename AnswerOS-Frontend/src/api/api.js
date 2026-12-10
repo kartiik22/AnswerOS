@@ -38,11 +38,16 @@ export const conversationAPI = {
   endConversation: (convoId, data) => API.post(`/conversations/${convoId}/end`, data),
   submitFeedback: (payload) => API.post("/conversations/feedback", payload),
   submitHallucinationReport: (payload) => API.post("/conversations/hallucination-reports", payload),
-  getHallucinationReports: (status) =>
-    API.get("/conversations/hallucination-reports", { params: status ? { status } : {} }),
+  getHallucinationReports: (status, range) =>
+    API.get("/conversations/hallucination-reports", {
+      params: { ...(status ? { status } : {}), ...(range ? { range } : {}) },
+    }),
   updateHallucinationReport: (id, payload) => API.patch(`/conversations/hallucination-reports/${id}`, payload),
-  getDailyAnalytics: () => API.get("/conversations/analytics/daily"),
-  getFailingDocuments: () => API.get("/conversations/analytics/failing-documents"),
+  // No range -> one response with every window: { ranges: { "7", "14", "30", "all" } }
+  getDailyAnalytics: (range) =>
+    API.get("/conversations/analytics/daily", { params: range ? { range } : {} }),
+  getFailingDocuments: (range) =>
+    API.get("/conversations/analytics/failing-documents", { params: range ? { range } : {} }),
 };
 
 export const documentAPI = {
