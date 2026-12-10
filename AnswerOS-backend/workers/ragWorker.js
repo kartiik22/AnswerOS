@@ -77,8 +77,9 @@ async function processJob(job) {
   logger.worker(`Split text into ${chunks.length} overlapping chunks.`);
 
   // Step 4 & 5: Generate embeddings and store vectors in Pinecone
-  logger.pinecone(`Embedding ${chunks.length} chunks via Hugging Face & storing in Pinecone index...`);
+  logger.embedding(`Embedding ${chunks.length} chunks via local all-MiniLM-L6-v2 (384 dims)...`);
   const store = await getVectorStore();
+  logger.pinecone(`Storing ${chunks.length} vectors in Pinecone index...`);
   await store.addDocuments(chunks);
 
   logger.pinecone(`Indexed docId=${docId} (${chunks.length} vectors) in Pinecone successfully!`);

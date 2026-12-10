@@ -19,6 +19,55 @@ async function getEmbeddings() {
   });
 }
 
+const LOCAL_EMBEDDING_MODEL = process.env.LOCAL_EMBEDDING_MODEL || "Xenova/all-MiniLM-L6-v2";
+const LOCAL_EMBEDDING_BATCH = 16;
+
+let extractorPromise = null;
+
+function loadExtractor() {
+  if (!extractorPromise) {
+    extractorPromise = import("@huggingface/transformers").then(async ({ pipeline, env }) => {
+      if (process.env.VERCEL) {
+        env.cacheDir = "/tmp/transformers-cache";
+      }
+      return pipeline("feature-extraction", LOCAL_EMBEDDING_MODEL);
+    });
+    extractorPromise.catch(() => {
+      extractorPromise = null;
+    });
+  }
+  return extractorPromise;
+}
+
+// Step A (local): same all-MiniLM-L6-v2 model, runs inside Node, no API / no credits
+async function getLocalEmbeddings() {
+  const { Embeddings } = await import("@langchain/core/embeddings");
+
+  class LocalMiniLMEmbeddings extends Embeddings {
+    constructor() {
+      super({});
+    }
+
+    async embedDocuments(texts) {
+      const extractor = await loadExtractor();
+      const vectors = [];
+      for (let i = 0; i < texts.length; i += LOCAL_EMBEDDING_BATCH) {
+        const batch = texts.slice(i, i + LOCAL_EMBEDDING_BATCH).map((t) => String(t).replace(/\n/g, " "));
+        const output = await extractor(batch, { pooling: "mean", normalize: true });
+        vectors.push(...output.tolist());
+      }
+      return vectors;
+    }
+
+    async embedQuery(text) {
+      const [vector] = await this.embedDocuments([text]);
+      return vector;
+    }
+  }
+
+  return new LocalMiniLMEmbeddings();
+}
+
 // Step B: connect to Pinecone (our "memory" of documents)
 async function getVectorStore() {
   const { Pinecone } = await import("@pinecone-database/pinecone");
@@ -28,7 +77,7 @@ async function getVectorStore() {
   const index = pinecone.Index(process.env.PINECONE_INDEX);
 
   // LangChain wraps Pinecone + embeddings together
-  return PineconeStore.fromExistingIndex(await getEmbeddings(), {
+  return PineconeStore.fromExistingIndex(await getLocalEmbeddings(), {
     pineconeIndex: index,
   });
 }

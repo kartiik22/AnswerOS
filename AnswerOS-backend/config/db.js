@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const logger = require("./logger");
 
 /**
  * Serverless-safe Mongo connection cache.
@@ -27,7 +28,7 @@ async function connectDB() {
   }
 
   if (!globalCache.promise) {
-    console.log(
+    logger.mongodb(
       `MongoDB connecting… (readyState=${mongoose.connection.readyState})`
     );
     globalCache.promise = mongoose
@@ -36,7 +37,7 @@ async function connectDB() {
         serverSelectionTimeoutMS: 10000,
       })
       .then((conn) => {
-        console.log(`MongoDB Connected: ${conn.connection.host}`);
+        logger.mongodb(`MongoDB Connected: ${conn.connection.host}`);
         return conn;
       })
       .catch((error) => {

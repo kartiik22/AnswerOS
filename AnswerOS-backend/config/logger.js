@@ -20,6 +20,10 @@ const colors = {
   bgYellow: "\x1b[43m\x1b[30m",
   bgCyan: "\x1b[46m\x1b[30m",
   bgRed: "\x1b[41m\x1b[37m",
+  bgOrange: "\x1b[48;5;208m\x1b[30m",
+  orange: "\x1b[38;5;208m",
+  bgPurple: "\x1b[48;5;99m\x1b[37m",
+  purple: "\x1b[38;5;141m",
 };
 
 const logger = {
@@ -47,6 +51,20 @@ const logger = {
   pinecone: (msg, details = "") => {
     console.log(
       `${colors.bgGreen} PINECONE ${colors.reset} ${colors.green}${msg}${colors.reset}`,
+      details ? details : ""
+    );
+  },
+
+  mongodb: (msg, details = "") => {
+    console.log(
+      `${colors.bgOrange} MONGODB ${colors.reset} ${colors.orange}${msg}${colors.reset}`,
+      details ? details : ""
+    );
+  },
+
+  embedding: (msg, details = "") => {
+    console.log(
+      `${colors.bgPurple} EMBEDDING ${colors.reset} ${colors.purple}${msg}${colors.reset}`,
       details ? details : ""
     );
   },
