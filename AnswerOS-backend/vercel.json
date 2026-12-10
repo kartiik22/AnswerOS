@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/cron/kafka-keepalive",
+      "schedule": "0 6,18 * * *"
+    }
+  ]
+}

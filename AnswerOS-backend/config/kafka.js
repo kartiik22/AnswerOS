@@ -7,6 +7,8 @@ const brokers = process.env.KAFKA_BROKERS
 
 const clientId = process.env.KAFKA_CLIENT_ID || "simple-express-server";
 const TOPIC_DOCS_UPLOADED = process.env.KAFKA_TOPIC || "docs.uploaded";
+// Keepalive-only topic — never consumed by ragWorker (does not touch docs / DB / Pinecone)
+const TOPIC_KEEPALIVE = process.env.KAFKA_KEEPALIVE_TOPIC || "kafka.keepalive";
 
 // Optional SASL configuration (for cloud providers like Upstash, Confluent, Aiven)
 const sasl =
@@ -26,7 +28,8 @@ function getSslConfig() {
   let ca;
   if (process.env.KAFKA_CA_CERT) {
     let cert = process.env.KAFKA_CA_CERT.trim();
-    cert = cert.replace(/\\n/g, "\n");
+    // Normalize PEM pasted from logs/cloud (\n / \r literals → real breaks)
+    cert = cert.replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n").replace(/\\r/g, "\n").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     ca = [cert];
   } else if (process.env.KAFKA_CA_CERT_PATH && fs.existsSync(process.env.KAFKA_CA_CERT_PATH)) {
     ca = [fs.readFileSync(process.env.KAFKA_CA_CERT_PATH, "utf-8").trim()];
@@ -83,9 +86,32 @@ async function produceDocUploadedMessage(payload) {
   return metadata;
 }
 
+/**
+ * Ping Aiven Kafka so idle free-tier doesn't sleep.
+ * Uses topic kafka.keepalive only — ragWorker never reads it.
+ * No Mongo / Pinecone / Cloudinary / docs.uploaded side effects.
+ */
+async function produceKeepalivePing() {
+  const p = await getProducer();
+  const key = `keepalive_${Date.now()}`;
+  const value = JSON.stringify({
+    type: "keepalive",
+    at: new Date().toISOString(),
+  });
+
+  const metadata = await p.send({
+    topic: TOPIC_KEEPALIVE,
+    messages: [{ key, value }],
+  });
+  logger.kafka(`Keepalive sent to [${TOPIC_KEEPALIVE}]`, `key: ${key}`);
+  return { topic: TOPIC_KEEPALIVE, key, metadata };
+}
+
 module.exports = {
   kafka,
   getProducer,
   produceDocUploadedMessage,
+  produceKeepalivePing,
   TOPIC_DOCS_UPLOADED,
+  TOPIC_KEEPALIVE,
 };
