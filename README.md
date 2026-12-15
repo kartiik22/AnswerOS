@@ -7,7 +7,7 @@ Document Q&A system with two **separate** pipelines:
 | **A — Ingestion** | Put documents into the vector index | `POST /documents/upload` |
 | **B — Retrieval** | Answer questions from that index | `POST /chat` |
 
-They share Pinecone and Hugging Face embeddings. They do **not** share request flow, Kafka, or Multer.
+They share Pinecone and local MiniLM embeddings (all-MiniLM-L6-v2 via Transformers.js — no Hugging Face Inference API). They do **not** share request flow, Kafka, or Multer.
 
 ---
 
@@ -72,15 +72,15 @@ Kafka topic "docs.uploaded"
    ▼
 ragWorker.processJob
    ├─ download from Cloudinary
-   ├─ extract text (PDF / plain)
+   ├─ extract text (TXT / DOCX)
    ├─ chunk (500 / overlap 50)
-   ├─ embed (Hugging Face)
+   ├─ embed (local MiniLM, 384-d)
    └─ upsert Pinecone
 ```
 
 ```mermaid
 flowchart TD
-  A[Admin uploads PDF] --> B[JWT authenticate]
+  A[Admin uploads TXT/DOCX] --> B[JWT authenticate]
   B --> C[authorize admin]
   C --> D[Multer memoryStorage]
   D --> E[req.file.buffer in RAM]
@@ -90,9 +90,9 @@ flowchart TD
   H --> I[HTTP 202 to client]
   H --> J[ragWorker consume]
   J --> K[Download Cloudinary URL]
-  K --> L[pdf-parse or utf-8]
+  K --> L[mammoth or utf-8]
   L --> M[RecursiveCharacterTextSplitter]
-  M --> N[HF embeddings]
+  M --> N[Local MiniLM embeddings]
   N --> O[Pinecone addDocuments]
 ```
 
@@ -252,11 +252,11 @@ startWorker()
 | # | Function / action | What it does |
 |---|-------------------|--------------|
 | 1 | `downloadFile(cloudinaryUrl)` | HTTP `fetch` the Cloudinary URL → `Buffer` |
-| 2 | `extractText(buffer, mimetype)` | If PDF (mime or `%PDF` magic) → `pdf-parse`; else UTF-8 string |
+| 2 | `extractText(buffer, mimetype)` | DOCX → `mammoth`; TXT → UTF-8 string |
 | 3 | Empty check | If no text → log error and **return** (nothing indexed) |
 | 4 | `RecursiveCharacterTextSplitter` | `chunkSize: 500`, `chunkOverlap: 50` |
 | 5 | Attach metadata to every chunk | `{ docId, tenantId, source, publicId }` |
-| 6 | `getVectorStore()` | HF embeddings + Pinecone index wrapper |
+| 6 | `getVectorStore()` | Local MiniLM embeddings + Pinecone index wrapper |
 | 7 | `store.addDocuments(chunks)` | Embed each chunk → upsert vectors into Pinecone |
 
 ### Chunk metadata written into Pinecone
@@ -290,7 +290,7 @@ Kafka is **not** used in chat/retrieval. It only sits between **upload accept** 
 ### What happens today (with Kafka)
 
 ```text
-1. Admin hits POST /documents/upload with a PDF.
+1. Admin hits POST /documents/upload with a TXT/DOCX.
 2. Multer puts the file in RAM (req.file.buffer).
 3. API uploads that buffer to Cloudinary → gets a URL.
 4. API builds a small job: { docId, cloudinaryUrl, mimetype, … }.
@@ -298,9 +298,9 @@ Kafka is **not** used in chat/retrieval. It only sits between **upload accept** 
 6. API returns 202 right away. Request is done. Browser is free.
 7. Later, ragWorker consumes that message from Kafka.
 8. Worker downloads the file from the Cloudinary URL.
-9. Worker extracts text (pdf-parse).
+9. Worker extracts text (mammoth for DOCX, UTF-8 for TXT).
 10. Worker chunks it (500 chars, 50 overlap).
-11. Worker embeds chunks (Hugging Face) and writes them to Pinecone.
+11. Worker embeds chunks with local MiniLM and writes them to Pinecone.
 ```
 
 Short path:
@@ -344,7 +344,7 @@ That breaks under real use:
 | **Timeouts** | One big PDF can take tens of seconds; proxies/clients give up. |
 | **API blocked** | Node is busy embedding; other uploads/chat slow or hang. |
 | **Memory spike** | Many concurrent uploads = many PDFs + chunks in RAM at once → OOM. |
-| **No buffer** | If Hugging Face or Pinecone is slow/down, the **upload itself** fails. User must retry the whole file. |
+| **No buffer** | If local embeddings or Pinecone is slow/down, the **upload itself** fails. User must retry the whole file. |
 | **Burst death** | 100 or 10k PDFs at once = 100/10k full pipelines in the API. Server melts; most requests 500/timeout. |
 
 With Kafka, the API only needs Cloudinary + a produce. Chunking load is **queued** and drained by workers. If the worker dies mid-job, the message can still be retried from the topic; the user’s upload already succeeded with `202`.
@@ -396,7 +396,7 @@ Think in **two rates**, not one:
 | Rate | What limits it | With Kafka |
 |------|----------------|------------|
 | **Accept rate** | API + Multer + Cloudinary + Kafka produce | Can take thousands of uploads; each returns `202` once the blob + message are stored |
-| **Index rate** | Workers + HF embed + Pinecone | Much slower; queue depth grows, then drains |
+| **Index rate** | Workers + local MiniLM embed + Pinecone | Much slower; queue depth grows, then drains |
 
 ### Timeline for a 10k burst
 
@@ -420,7 +420,7 @@ t=later    Queue depth → 0 when workers finish the backlog
 | Worker concurrency | `eachMessage` → `await processJob` — **one job at a time per consumer** |
 | Default topology | Often **1** worker (started inside `server.js`) |
 | Partitions | Throughput across workers needs **multiple topic partitions** + multiple consumers in `rag-worker-group` |
-| Backpressure | Kafka holds the 10k jobs; HF/Pinecone rate limits may slow or error individual jobs (logged, no DLQ) |
+| Backpressure | Kafka holds the 10k jobs; CPU/embed time or Pinecone limits may slow or error individual jobs (logged, no DLQ) |
 | User-visible readiness | No Mongo “indexed” flag — chat may miss a doc until its worker job completes |
 
 ### Rough capacity intuition
@@ -432,14 +432,14 @@ If one worker averages **~30–60s per PDF** (parse + embed), then:
 10 workers (10 partitions) ≈ 10–20 docs/min → hours
 ```
 
-Exact time depends on PDF size, chunk count, Hugging Face rate limits, and Pinecone upsert latency.
+Exact time depends on document size, chunk count, local embed CPU time, and Pinecone upsert latency.
 
 ### How to actually survive 10k
 
 1. Keep Kafka as the buffer (already designed this way).  
 2. Raise `docs.uploaded` **partition count**.  
 3. Run **many** worker processes with the same `KAFKA_GROUP_ID`.  
-4. Watch Cloudinary / HF / Pinecone quotas (they become the real ceiling).  
+4. Watch Cloudinary / host CPU / Pinecone quotas (they become the real ceiling).  
 5. Optionally add job status in Mongo + retries/DLQ (not implemented yet).
 
 **Bottom line:** Kafka lets you **accept** 10k uploads in one go without tying them to indexing. It does **not** magically index 10k instantly — workers (scaled horizontally) drain the queue over time. Chat is unaffected by the queue except that answers only include docs already indexed.
@@ -458,7 +458,7 @@ Exact time depends on PDF size, chunk count, Hugging Face rate limits, and Pinec
 [7] Download URL
 [8] Extract text
 [9] Chunk 500 / 50
-[10] HF embed (384-d MiniLM)
+[10] Local MiniLM embed (384-d)
 [11] Pinecone upsert
 ```
 
@@ -554,7 +554,7 @@ active → resolved | unresolved
 
 ```text
 getVectorStore()
-  → HuggingFaceInferenceEmbeddings (same model as ingest)
+  → Local MiniLM embeddings (same model as ingest)
   → PineconeStore.fromExistingIndex
   → similaritySearch(message, 8, filter)
 ```
@@ -641,7 +641,7 @@ rag: {
 | Kafka | **Yes** (produce + consume) | **No** |
 | Cloudinary | Upload + later download | Read URL only via citation metadata |
 | Pinecone | `addDocuments` (write) | `similaritySearch` (read) |
-| Hugging Face | Embed chunks | Embed query (inside search) |
+| Local MiniLM | Embed chunks | Embed query (inside search) |
 | Groq | Not used | Generate answer |
 | Mongo | Not for doc status | Conversations, messages, analytics |
 | Response | `202` job queued | `200` answer + citations |
@@ -654,11 +654,11 @@ Used by **both** pipelines, different methods:
 
 | Helper | Used by | Does |
 |--------|---------|------|
-| `getEmbeddings()` | Worker (A), search (B) | HF `all-MiniLM-L6-v2` → 384-d vectors |
+| `getLocalEmbeddings()` | Worker (A), search (B) | Local `all-MiniLM-L6-v2` (Transformers.js) → 384-d vectors |
 | `getVectorStore()` | Worker (A), chat (B) | Pinecone index + embeddings binder |
 | `getChatModel()` | Chat (B) only | `ChatGroq` model `openai/gpt-oss-120b` |
 
-Pinecone index dimension **must be 384**.
+Pinecone index dimension **must be 384**. No Hugging Face Inference API key is required for embeddings.
 
 ---
 
@@ -714,6 +714,8 @@ npm run dev
 
 ### Env that each pipeline needs
 
-**Ingestion:** `CLOUD_*` / `API_KEY` / `API_SECRET` / `FOLDER_NAME`, full `KAFKA_*`, `HUGGINGFACE_API_KEY`, `HF_EMBEDDING_MODEL`, `PINECONE_*`, `JWT_SECRET`
+**Ingestion:** `CLOUD_*` / `API_KEY` / `API_SECRET` / `FOLDER_NAME`, full `KAFKA_*`, `PINECONE_*`, `JWT_SECRET`
 
-**Retrieval:** `HUGGINGFACE_API_KEY`, `PINECONE_*`, `GROQ_API_KEY`, `MONGODB_URI`, `JWT_SECRET`
+**Retrieval:** `PINECONE_*`, `GROQ_API_KEY`, `MONGODB_URI`, `JWT_SECRET`
+
+Embeddings run locally (`Xenova/all-MiniLM-L6-v2` via `@huggingface/transformers`). Optional: `LOCAL_EMBEDDING_MODEL` to override the model id.
