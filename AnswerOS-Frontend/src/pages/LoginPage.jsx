@@ -1,15 +1,21 @@
-import React, { useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect } from "react";
+import { useDispatch } from "react-redux";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { authAPI } from "../api/api";
 import { setCredentials } from "../store/authSlice";
 import usePageTitle from "../hooks/usePageTitle";
-import { ShieldCheck, UserCheck, Lock, Mail, AlertCircle, ArrowRight, Sparkles, Building } from "lucide-react";
+import { ShieldCheck, UserCheck, Lock, Mail, AlertCircle, ArrowRight, Sparkles, Building, Sun, Moon } from "lucide-react";
+import useTheme from "../hooks/useTheme";
+
+const SESSION_TOAST_KEY = "answeros_auth_toast";
+const DEFAULT_SESSION_TOAST = "Your session expired. Please sign in again.";
 
 export default function LoginPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   usePageTitle("Sign in");
+  const { isDark, toggle: toggleTheme } = useTheme();
 
   // Separate states for Common User and Admin cards
   const [commonEmail, setCommonEmail] = useState("john.doe12@example.com");
@@ -21,6 +27,31 @@ export default function LoginPage() {
   const [adminPassword, setAdminPassword] = useState("adminSecure123");
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState("");
+  const [sessionToast, setSessionToast] = useState("");
+
+  // Show toast after forced logout from a 401
+  useEffect(() => {
+    let message = "";
+    try {
+      message = sessionStorage.getItem(SESSION_TOAST_KEY) || "";
+      sessionStorage.removeItem(SESSION_TOAST_KEY);
+    } catch {
+      // ignore
+    }
+    if (!message && searchParams.get("session") === "expired") {
+      message = DEFAULT_SESSION_TOAST;
+    }
+    if (!message) return;
+
+    setSessionToast(message);
+    if (searchParams.get("session")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("session");
+      setSearchParams(next, { replace: true });
+    }
+    const timer = setTimeout(() => setSessionToast(""), 5000);
+    return () => clearTimeout(timer);
+  }, [searchParams, setSearchParams]);
 
   // Handle Common User Login
   const handleCommonSubmit = async (e) => {
@@ -85,6 +116,21 @@ export default function LoginPage() {
       {/* Dynamic ambient background glow */}
       <div className="glow-orb glow-orb-1"></div>
       <div className="glow-orb glow-orb-2"></div>
+
+      <button
+        className="theme-toggle-btn theme-toggle-floating"
+        onClick={toggleTheme}
+        title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+        type="button"
+        aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+      >
+        <span className={`theme-opt ${!isDark ? "on" : ""}`} aria-hidden="true">
+          <Sun size={14} />
+        </span>
+        <span className={`theme-opt ${isDark ? "on" : ""}`} aria-hidden="true">
+          <Moon size={14} />
+        </span>
+      </button>
 
       <header className="login-header">
         <img src="/logo.svg" alt="AnswerOS logo" className="login-logo-img" />
@@ -238,6 +284,13 @@ export default function LoginPage() {
           </form>
         </div>
       </div>
+
+      {sessionToast && (
+        <div className="floating-toast-notification toast-warning" role="status">
+          <AlertCircle size={18} />
+          <span>{sessionToast}</span>
+        </div>
+      )}
     </div>
   );
 }

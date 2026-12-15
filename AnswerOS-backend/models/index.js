@@ -6,6 +6,7 @@ const Feedback = require("./Feedback");
 const AnalyticsDaily = require("./AnalyticsDaily");
 const DocumentAnalytics = require("./DocumentAnalytics");
 const HallucinationReport = require("./HallucinationReport");
+const RateLimitHit = require("./RateLimitHit");
 
 module.exports = {
   HallucinationReport,
@@ -16,4 +17,5 @@ module.exports = {
   Feedback,
   AnalyticsDaily,
   DocumentAnalytics,
+  RateLimitHit,
 };

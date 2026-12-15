@@ -20,9 +20,11 @@
     "cloudinary": "^2.11.0",
     "dotenv": "^16.4.7",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.7.6",
     "jsonwebtoken": "^9.0.3",
     "kafkajs": "^2.2.4",
     "langchain": "^1.5.3",
+    "mammoth": "^1.13.1",
     "mongoose": "^9.10.1",
     "multer": "^2.4.0",
     "pdf-parse": "^2.4.5"

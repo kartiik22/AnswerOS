@@ -1,5 +1,7 @@
+const path = require("path");
 const { uploadBuffer, FOLDER_NAME } = require("../config/cloudinary");
 const { produceDocUploadedMessage } = require("../config/kafka");
+const { MAX_UPLOAD_BYTES, ALLOWED_UPLOAD_EXT } = require("../middlewares/uploadMiddleware");
 const logger = require("../config/logger");
 
 /**
@@ -25,6 +27,16 @@ async function upload(req, res) {
     }
 
     const originalName = req.file.originalname || "document";
+    const ext = path.extname(originalName).toLowerCase();
+    if (!ALLOWED_UPLOAD_EXT.has(ext)) {
+      return res.status(400).json({ error: "Only .txt and .docx files are allowed." });
+    }
+    if (req.file.size > MAX_UPLOAD_BYTES) {
+      return res.status(400).json({
+        error: `File too large. Maximum size is ${MAX_UPLOAD_BYTES / 1024} KB.`,
+      });
+    }
+
     const sizeKB = (req.file.size / 1024).toFixed(1);
     logger.api(`Incoming document upload: "${originalName}" (${sizeKB} KB)`);
 
@@ -45,7 +57,12 @@ async function upload(req, res) {
       tenantId,
       cloudinaryUrl: uploadResult.secure_url,
       publicId: uploadResult.public_id,
-      mimetype: req.file.mimetype || "application/pdf",
+      mimetype:
+        req.file.mimetype ||
+        (ext === ".docx"
+          ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          : "text/plain"),
+      originalName,
     };
 
     // Step 4: Publish job metadata to Kafka topic "docs.uploaded"

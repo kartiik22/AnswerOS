@@ -2,7 +2,7 @@ require("dotenv").config();
 
 const { kafka, TOPIC_DOCS_UPLOADED } = require("../config/kafka");
 const { getVectorStore } = require("../config/rag");
-const pdfParse = require("pdf-parse");
+const mammoth = require("mammoth");
 
 const groupId = process.env.KAFKA_GROUP_ID || "rag-worker-group";
 
@@ -16,15 +16,18 @@ async function downloadFile(url) {
   return Buffer.from(arrayBuffer);
 }
 
-// Extract text from document buffer (supports PDF and plain text)
-async function extractText(buffer, mimetype = "") {
-  const isPdf =
-    mimetype.includes("pdf") ||
-    (buffer.length >= 4 && buffer.slice(0, 4).toString() === "%PDF");
+function isDocx(mimetype = "", originalName = "") {
+  const name = String(originalName || "").toLowerCase();
+  const mime = String(mimetype || "").toLowerCase();
+  if (name.endsWith(".docx")) return true;
+  return mime.includes("wordprocessingml") || mime.includes("officedocument.word");
+}
 
-  if (isPdf) {
-    const pdfData = await pdfParse(buffer);
-    return pdfData.text;
+// Extract text from .txt or .docx only
+async function extractText(buffer, mimetype = "", originalName = "") {
+  if (isDocx(mimetype, originalName)) {
+    const result = await mammoth.extractRawText({ buffer });
+    return result.value || "";
   }
   return buffer.toString("utf-8");
 }
@@ -33,23 +36,23 @@ async function extractText(buffer, mimetype = "") {
  * Process single document job
  *
  * Flow:
- *   download PDF -> parse PDF -> chunk text -> generate embeddings -> store in Pinecone
+ *   download file -> parse txt/docx -> chunk text -> generate embeddings -> store in Pinecone
  */
 const logger = require("../config/logger");
 
 async function processJob(job) {
-  const { docId, tenantId, cloudinaryUrl, publicId, mimetype } = job;
+  const { docId, tenantId, cloudinaryUrl, publicId, mimetype, originalName } = job;
   logger.worker(`Received new document job!`, `docId: ${docId} | tenant: ${tenantId}`);
 
-  // Step 1: Download PDF/file from Cloudinary
+  // Step 1: Download file from Cloudinary
   logger.cloudinary(`Worker downloading file...`, cloudinaryUrl);
   const buffer = await downloadFile(cloudinaryUrl);
   const sizeKB = (buffer.length / 1024).toFixed(1);
   logger.cloudinary(`Downloaded file successfully (${sizeKB} KB)`);
 
-  // Step 2: Parse document text (PDF or plain text)
+  // Step 2: Parse document text (.txt or .docx)
   logger.worker(`Extracting text from buffer (mimetype: ${mimetype || "auto"})...`);
-  const text = await extractText(buffer, mimetype);
+  const text = await extractText(buffer, mimetype, originalName);
 
   if (!text?.trim()) {
     logger.error("RAG-WORKER", `docId=${docId} produced empty text content.`);

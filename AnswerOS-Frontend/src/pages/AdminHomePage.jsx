@@ -1,10 +1,10 @@
-﻿import React, { useEffect, useState, useRef } from "react";
+import React, { useEffect, useState, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { logout } from "../store/authSlice";
 import { setRange as setRangeAction, setDashboardData, upsertReport } from "../store/dashboardSlice";
 import usePageTitle from "../hooks/usePageTitle";
-import { conversationAPI, API_BASE_URL } from "../api/api";
+import { conversationAPI } from "../api/api";
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -30,7 +30,11 @@ import {
   Layers,
   Database,
   Download,
+  Sun,
+  Moon,
+  X,
 } from "lucide-react";
+import useTheme from "../hooks/useTheme";
 
 ChartJS.register(
   CategoryScale,
@@ -59,6 +63,7 @@ export default function AdminHomePage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   usePageTitle("Admin Dashboard");
+  const { theme, isDark, toggle: toggleTheme } = useTheme();
 
   // Dashboard data is saved in the store (and localStorage), so coming back shows it instantly
   const dashboard = useSelector((state) => state.dashboard);
@@ -75,14 +80,6 @@ export default function AdminHomePage() {
   const [expandedReportId, setExpandedReportId] = useState(null);
   const [noteDrafts, setNoteDrafts] = useState({});
   const [savingReportId, setSavingReportId] = useState(null);
-
-  const apiHost = (() => {
-    try {
-      return new URL(API_BASE_URL).host;
-    } catch {
-      return API_BASE_URL;
-    }
-  })();
 
   const requestSeq = useRef(0);
 
@@ -163,11 +160,26 @@ export default function AdminHomePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const saveReport = async (id, payload) => {
+  useEffect(() => {
+    if (!expandedReportId) return undefined;
+    const onKey = (e) => {
+      if (e.key === "Escape") setExpandedReportId(null);
+    };
+    document.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [expandedReportId]);
+
+  const saveReport = async (id, payload, { close = false } = {}) => {
     try {
       setSavingReportId(id);
       const res = await conversationAPI.updateHallucinationReport(id, payload);
       dispatch(upsertReport(res.data.report));
+      if (close) setExpandedReportId(null);
     } catch (err) {
       setReportsError(err.response?.data?.error || "Could not update the report.");
     } finally {
@@ -176,7 +188,6 @@ export default function AdminHomePage() {
   };
 
   const source = cacheOwned ? dashboard : simulated;
-  const isSimulated = !cacheOwned && !!simulated;
   const loading = fetching && !cacheOwned && !simulated;
   const reportsLoading = loading;
   const failingDocs = source?.failing?.[range] || [];
@@ -220,24 +231,45 @@ export default function AdminHomePage() {
   const totalCost = sum(currentRows, "totalCost");
   const hallucTotal = sum(currentRows, "hallucinationReports");
 
+  // Theme colors (darker in light mode, neon in dark)
+  const cssVar = (name, fallback) =>
+    typeof window !== "undefined"
+      ? getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+      : fallback;
+  const statusGreen = cssVar("--status-green", "#15803d");
+  const statusAmber = cssVar("--status-amber", "#b45309");
+  const statusRed = cssVar("--status-red", "#be123c");
+  const statusPurple = cssVar("--status-purple", "#6d28d9");
+  const statusTeal = cssVar("--status-teal", "#0f766e");
+  const statusBlue = cssVar("--status-blue", "#1d4ed8");
+
   // Health / Status tags
   const resRateStatus = resRate >= 80 ? "green" : resRate >= 65 ? "amber" : "red";
-  const resRateColor = resRateStatus === "green" ? "#4ade80" : resRateStatus === "amber" ? "#fbbf24" : "#fb7185";
+  const resRateColor = resRateStatus === "green" ? statusGreen : resRateStatus === "amber" ? statusAmber : statusRed;
   const ratingStatus = avgRating >= 4.0 ? "green" : avgRating >= 3.2 ? "amber" : "red";
-  const ratingColor = ratingStatus === "green" ? "#a78bfa" : ratingStatus === "amber" ? "#fbbf24" : "#fb7185";
+  const ratingColor = ratingStatus === "green" ? statusPurple : ratingStatus === "amber" ? statusAmber : statusRed;
   const hallucStatus = hallucTotal === 0 ? "green" : hallucTotal <= 3 ? "amber" : "red";
   const hallucLabel = hallucStatus === "green" ? "Nominal" : hallucStatus === "amber" ? "Elevated" : "Critical";
 
   // Chart config
   const labels = currentRows.map((r) => r.date.slice(5));
-  const gridColor = "rgba(255,255,255,0.05)";
-  const tickColor = "#5a6178";
+  const gridColor = cssVar("--chart-grid", "rgba(15,23,42,0.08)");
+  const tickColor = cssVar("--chart-tick", "#475569");
+  const axisBorder = cssVar("--axis-border", "rgba(15,23,42,0.12)");
+  const chartTrack = cssVar("--chart-track", "rgba(15,23,42,0.1)");
+  const chartEmpty = cssVar("--chart-empty", "rgba(15,23,42,0.14)");
+  const series1 = cssVar("--series-1", "#0f766e");
+  const series1Fill = cssVar("--series-1-fill", "rgba(15,118,110,0.16)");
+  const series2 = cssVar("--series-2", "#15803d");
+  const series3 = cssVar("--series-3", "#be123c");
+  const series4 = cssVar("--series-4", "#b45309");
+  const series5 = cssVar("--series-5", "#6d28d9");
 
   const commonScales = {
     x: {
       grid: { color: gridColor, drawTicks: false },
       ticks: { color: tickColor, font: { family: "IBM Plex Mono", size: 9 }, maxRotation: 0, autoSkip: true, maxTicksLimit: 5 },
-      border: { color: "rgba(255,255,255,0.08)" },
+      border: { color: axisBorder },
     },
     y: {
       grid: { color: gridColor, drawTicks: false },
@@ -253,8 +285,8 @@ export default function AdminHomePage() {
       {
         label: "Total",
         data: currentRows.map((r) => r.totalConversations),
-        borderColor: "#5eead4",
-        backgroundColor: "rgba(94,234,212,0.08)",
+        borderColor: series1,
+        backgroundColor: series1Fill,
         fill: true,
         tension: 0.35,
         pointRadius: 0,
@@ -263,7 +295,7 @@ export default function AdminHomePage() {
       {
         label: "Resolved",
         data: currentRows.map((r) => r.resolvedConversations),
-        borderColor: "#4ade80",
+        borderColor: series2,
         backgroundColor: "transparent",
         tension: 0.35,
         pointRadius: 0,
@@ -272,7 +304,7 @@ export default function AdminHomePage() {
       {
         label: "Unresolved",
         data: currentRows.map((r) => r.unresolvedConversations),
-        borderColor: "#fb7185",
+        borderColor: series3,
         backgroundColor: "transparent",
         tension: 0.35,
         pointRadius: 0,
@@ -290,7 +322,9 @@ export default function AdminHomePage() {
         type: "bar",
         label: "Tokens",
         data: currentRows.map((r) => r.totalTokens),
-        backgroundColor: "rgba(94,234,212,0.35)",
+        backgroundColor: series1Fill,
+        borderColor: series1,
+        borderWidth: 1,
         borderRadius: 3,
         yAxisID: "y",
       },
@@ -298,7 +332,7 @@ export default function AdminHomePage() {
         type: "line",
         label: "Cost ($)",
         data: currentRows.map((r) => r.totalCost),
-        borderColor: "#fbbf24",
+        borderColor: series4,
         backgroundColor: "transparent",
         yAxisID: "y1",
         tension: 0.35,
@@ -320,8 +354,8 @@ export default function AdminHomePage() {
             r: 4 + (r.hallucinationReports || 0) * 3,
           }))
           .filter((p) => p.y > 0),
-        backgroundColor: "rgba(167,139,250,0.55)",
-        borderColor: "#a78bfa",
+        backgroundColor: series5,
+        borderColor: series5,
         borderWidth: 1,
       },
     ],
@@ -336,10 +370,10 @@ export default function AdminHomePage() {
         data: currentRows.map((r) => r.hallucinationReports),
         backgroundColor: currentRows.map((r) =>
           r.hallucinationReports >= 3
-            ? "#fb7185"
+            ? series3
             : r.hallucinationReports > 0
-            ? "#fbbf24"
-            : "rgba(255,255,255,0.12)"
+            ? series4
+            : chartEmpty
         ),
         borderRadius: 3,
       },
@@ -393,6 +427,14 @@ export default function AdminHomePage() {
   const visibleReports =
     reportFilter === "all" ? reports : reports.filter((r) => r.status === reportFilter);
   const reportStatusPill = { open: "red", reviewed: "green", dismissed: "amber" };
+  const reviewingReport = expandedReportId
+    ? reports.find((r) => r._id === expandedReportId) || null
+    : null;
+  const reviewingNote =
+    reviewingReport
+      ? noteDrafts[reviewingReport._id] ?? reviewingReport.adminNote ?? ""
+      : "";
+  const reviewingBusy = reviewingReport ? savingReportId === reviewingReport._id : false;
 
   const maxScore = Math.max(1, ...failingDocs.map((x) => x.failureScore || 0));
   const healthPill = (score) => {
@@ -407,7 +449,12 @@ export default function AdminHomePage() {
       {/* Top Navbar with Title, Subtitle, Document Upload navigation and Logout */}
       <nav className="admin-top-navbar">
         <div className="admin-nav-container">
-          <div className="admin-nav-brand">
+          <button
+            type="button"
+            className="admin-nav-brand"
+            onClick={() => navigate("/admin-home")}
+            title="Go to Dashboard"
+          >
             <div className="brand-mark">
               <img src="/logo.svg" alt="AnswerOS logo" className="brand-logo-img" />
             </div>
@@ -415,9 +462,23 @@ export default function AdminHomePage() {
               <span className="admin-nav-title">AnswerOS : Customer Support RAG</span>
               <span className="admin-nav-sub">Conversation quality, cost and knowledge-base health</span>
             </div>
-          </div>
+          </button>
 
           <div className="admin-nav-actions">
+            <button
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+              type="button"
+              aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              <span className={`theme-opt ${!isDark ? "on" : ""}`} aria-hidden="true">
+                <Sun size={14} />
+              </span>
+              <span className={`theme-opt ${isDark ? "on" : ""}`} aria-hidden="true">
+                <Moon size={14} />
+              </span>
+            </button>
             <button
               className="admin-nav-tab"
               onClick={() => navigate("/document-upload")}
@@ -438,19 +499,9 @@ export default function AdminHomePage() {
       <div className="admin-ops-wrap admin-shifted-down">
         {/* Topbar: Exactly centered controls + right-aligned exports */}
         <div className="topbar centered-dashboard-topbar">
-          <div className="topbar-left-spacer"></div>
+          <div className="topbar-left-spacer" aria-hidden="true"></div>
 
           <div className="topbar-center-group">
-            <span className="status-chip">
-              <span className={`status-dot ${isSimulated ? "mock" : ""}`}></span>
-              <span>{isSimulated ? "simulated telemetry" : `live · ${apiHost}${fetching && cacheOwned ? " · updating…" : ""}`}</span>
-            </span>
-            {loadError && (
-              <span style={{ color: "#fbbf24", fontSize: "12px", fontFamily: "var(--font-mono-dash)" }}>
-                ⚠ {loadError}
-              </span>
-            )}
-
             <div className="range-pills">
               <button
                 className={range === "7" ? "active" : ""}
@@ -477,6 +528,9 @@ export default function AdminHomePage() {
                 All time
               </button>
             </div>
+            {loadError && (
+              <span className="topbar-load-error">⚠ {loadError}</span>
+            )}
           </div>
 
           <div className="topbar-right-actions">
@@ -504,7 +558,7 @@ export default function AdminHomePage() {
             <div>
               <div className="kpi-label">
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <span style={{ color: "#5eead4", fontWeight: "700", fontSize: "14px" }}>
+                  <span style={{ color: "var(--status-teal)", fontWeight: "700", fontSize: "14px" }}>
                     Document Upload for RAG
                   </span>
                 </div>
@@ -557,7 +611,7 @@ export default function AdminHomePage() {
               {currentRows.map((r, i) => {
                 const max = Math.max(1, ...currentRows.map((x) => x.totalConversations));
                 const h = Math.max(2, Math.round((r.totalConversations / max) * 32));
-                return <div key={i} className="bar" style={{ height: `${h}px`, background: "#5eead4" }}></div>;
+                return <div key={i} className="bar" style={{ height: `${h}px`, background: "var(--status-teal)" }}></div>;
               })}
             </div>
               </>
@@ -580,7 +634,7 @@ export default function AdminHomePage() {
                     datasets: [
                       {
                         data: [(avgRating / 5) * 100, 100 - (avgRating / 5) * 100],
-                        backgroundColor: [ratingColor, "rgba(255,255,255,0.06)"],
+                        backgroundColor: [ratingColor, chartTrack],
                         borderWidth: 0,
                         circumference: 270,
                         rotation: -135,
@@ -607,7 +661,7 @@ export default function AdminHomePage() {
                       viewBox="0 0 24 24"
                       width="13"
                       height="13"
-                      fill={star <= Math.round(avgRating) ? "#fbbf24" : "rgba(255,255,255,0.12)"}
+                      fill={star <= Math.round(avgRating) ? series4 : chartEmpty}
                       stroke="none"
                     >
                       <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
@@ -643,7 +697,7 @@ export default function AdminHomePage() {
               {currentRows.map((r, i) => {
                 const max = Math.max(1, ...currentRows.map((x) => x.totalCost));
                 const h = Math.max(2, Math.round((r.totalCost / max) * 32));
-                return <div key={i} className="bar" style={{ height: `${h}px`, background: "#fbbf24" }}></div>;
+                return <div key={i} className="bar" style={{ height: `${h}px`, background: "var(--status-amber)" }}></div>;
               })}
             </div>
               </>
@@ -666,7 +720,7 @@ export default function AdminHomePage() {
                     datasets: [
                       {
                         data: [resRate, 100 - resRate],
-                        backgroundColor: [resRateColor, "rgba(255,255,255,0.06)"],
+                        backgroundColor: [resRateColor, chartTrack],
                         borderWidth: 0,
                         circumference: 270,
                         rotation: -135,
@@ -711,8 +765,8 @@ export default function AdminHomePage() {
                       {
                         data: [hallucTotal, Math.max(1, 10 - hallucTotal)],
                         backgroundColor: [
-                          hallucStatus === "green" ? "#4ade80" : hallucStatus === "amber" ? "#fbbf24" : "#fb7185",
-                          "rgba(255,255,255,0.06)"
+                          hallucStatus === "green" ? series2 : hallucStatus === "amber" ? series4 : series3,
+                          chartTrack
                         ],
                         borderWidth: 0,
                         circumference: 270,
@@ -733,7 +787,7 @@ export default function AdminHomePage() {
                 </div>
               </div>
               <div className="gauge-side">
-                <div className="g-count" style={{ color: hallucStatus === "green" ? "#4ade80" : "#fbbf24" }}>
+                <div className="g-count" style={{ color: hallucStatus === "green" ? "var(--status-green)" : "var(--status-amber)" }}>
                   {hallucTotal === 0 ? "Zero flagged" : `${hallucTotal} flagged`}
                 </div>
                 <span className="kpi-delta flat" style={{ color: "var(--text-dim)", marginTop: "4px" }}>
@@ -766,7 +820,7 @@ export default function AdminHomePage() {
               {currentRows.map((r, i) => {
                 const max = Math.max(1, ...currentRows.map((x) => x.totalMessages));
                 const h = Math.max(2, Math.round((r.totalMessages / max) * 32));
-                return <div key={i} className="bar" style={{ height: `${h}px`, background: "#60a5fa" }}></div>;
+                return <div key={i} className="bar" style={{ height: `${h}px`, background: "var(--status-blue)" }}></div>;
               })}
             </div>
               </>
@@ -785,18 +839,18 @@ export default function AdminHomePage() {
               </div>
               <div className="legend-row">
                 <span>
-                  <span className="legend-dot" style={{ background: "#5eead4" }}></span>Total
+                  <span className="legend-dot" style={{ background: "var(--series-1)" }}></span>Total
                 </span>
                 <span>
-                  <span className="legend-dot" style={{ background: "#4ade80" }}></span>Resolved
+                  <span className="legend-dot" style={{ background: "var(--series-2)" }}></span>Resolved
                 </span>
                 <span>
-                  <span className="legend-dot" style={{ background: "#fb7185" }}></span>Unresolved
+                  <span className="legend-dot" style={{ background: "var(--series-3)" }}></span>Unresolved
                 </span>
               </div>
             </div>
             <div className="chart-box">
-              {loading ? <MovingWheelLoader size="lg" label="Rendering traffic volume curves..." /> : <Line data={throughputData} options={{ responsive: true, maintainAspectRatio: false, scales: commonScales }} />}
+              {loading ? <MovingWheelLoader size="lg" label="Rendering traffic volume curves..." /> : <Line key={`tp-${theme}`} data={throughputData} options={{ responsive: true, maintainAspectRatio: false, scales: commonScales }} />}
             </div>
           </div>
 
@@ -809,12 +863,34 @@ export default function AdminHomePage() {
               </div>
               <div className="legend-row">
                 <span>
-                  <span className="legend-dot" style={{ background: "#fbbf24" }}></span>Tokens
+                  <span className="legend-dot" style={{ background: "var(--series-1)" }}></span>Tokens
+                </span>
+                <span>
+                  <span className="legend-dot" style={{ background: "var(--series-4)" }}></span>Cost
                 </span>
               </div>
             </div>
             <div className="chart-box">
-              {loading ? <MovingWheelLoader size="lg" label="Plotting token consumption metrics..." /> : <Bar data={costData} options={{ responsive: true, maintainAspectRatio: false, scales: commonScales }} />}
+              {loading ? (
+                <MovingWheelLoader size="lg" label="Plotting token consumption metrics..." />
+              ) : (
+                <Bar
+                  key={`cost-${theme}`}
+                  data={costData}
+                  options={{
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                      ...commonScales,
+                      y1: {
+                        ...commonScales.y,
+                        position: "right",
+                        grid: { drawOnChartArea: false },
+                      },
+                    },
+                  }}
+                />
+              )}
             </div>
           </div>
         </div>
@@ -831,6 +907,7 @@ export default function AdminHomePage() {
             </div>
             <div className="chart-box">
               {loading ? <MovingWheelLoader size="lg" label="Correlating CSAT with reports..." /> : <Scatter
+                key={`sat-${theme}`}
                 data={satData}
                 options={{
                   responsive: true,
@@ -853,7 +930,7 @@ export default function AdminHomePage() {
               </div>
             </div>
             <div className="chart-box">
-              {loading ? <MovingWheelLoader size="lg" label="Calculating hallucination distribution..." /> : <Bar data={hallucData} options={{ responsive: true, maintainAspectRatio: false, scales: commonScales }} />}
+              {loading ? <MovingWheelLoader size="lg" label="Calculating hallucination distribution..." /> : <Bar key={`halluc-${theme}`} data={hallucData} options={{ responsive: true, maintainAspectRatio: false, scales: commonScales }} />}
             </div>
           </div>
         </div>
@@ -874,30 +951,30 @@ export default function AdminHomePage() {
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", marginTop: "14px" }}>
-            <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "8px", padding: "12px 14px" }}>
+            <div className="soft-stat-tile">
               <div style={{ fontSize: "11px", color: "var(--text-faint-dash)", fontFamily: "var(--font-mono-dash)" }}>FLAGGED QUERIES</div>
-              <div style={{ fontSize: "22px", fontWeight: "700", color: "#4ade80", marginTop: "4px" }}>
-                {hallucTotal} <span style={{ fontSize: "12px", color: "var(--text-dim-dash)", fontWeight: "normal" }}>/ {totalQueries} queries</span>
+              <div className="soft-stat-value" style={{ color: "var(--series-2)" }}>
+                {hallucTotal} <span className="soft-stat-unit">/ {totalQueries} queries</span>
               </div>
             </div>
 
-            <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "8px", padding: "12px 14px" }}>
+            <div className="soft-stat-tile">
               <div style={{ fontSize: "11px", color: "var(--text-faint-dash)", fontFamily: "var(--font-mono-dash)" }}>FAITHFULNESS SCORE</div>
-              <div style={{ fontSize: "22px", fontWeight: "700", color: "#5eead4", marginTop: "4px" }}>
+              <div className="soft-stat-value" style={{ color: "var(--series-1)" }}>
                 {totalQueries > 0 ? (Math.max(0, (totalQueries - hallucTotal) / totalQueries) * 100).toFixed(1) : "100.0"}%
               </div>
             </div>
 
-            <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "8px", padding: "12px 14px" }}>
+            <div className="soft-stat-tile">
               <div style={{ fontSize: "11px", color: "var(--text-faint-dash)", fontFamily: "var(--font-mono-dash)" }}>RAG PIPELINE GROUNDING</div>
-              <div style={{ fontSize: "22px", fontWeight: "700", color: "#a78bfa", marginTop: "4px" }}>
+              <div className="soft-stat-value" style={{ color: "var(--series-5)" }}>
                 Verified
               </div>
             </div>
 
-            <div style={{ background: "rgba(255,255,255,0.02)", border: "1px solid rgba(255,255,255,0.06)", borderRadius: "8px", padding: "12px 14px" }}>
+            <div className="soft-stat-tile">
               <div style={{ fontSize: "11px", color: "var(--text-faint-dash)", fontFamily: "var(--font-mono-dash)" }}>KNOWLEDGE GAP ALERTS</div>
-              <div style={{ fontSize: "22px", fontWeight: "700", color: "#38bdf8", marginTop: "4px" }}>
+              <div className="soft-stat-value" style={{ color: "var(--primary-blue)" }}>
                 {failingDocs.length} tracked
               </div>
             </div>
@@ -932,7 +1009,7 @@ export default function AdminHomePage() {
           </div>
 
           {reportsError && (
-            <div style={{ color: "#fb7185", fontSize: "12px", margin: "8px 0" }}>✕ {reportsError}</div>
+            <div style={{ color: "var(--status-red)", fontSize: "12px", margin: "8px 0" }}>✕ {reportsError}</div>
           )}
 
           <div className="table-wrap">
@@ -960,141 +1037,32 @@ export default function AdminHomePage() {
                     </td>
                   </tr>
                 ) : (
-                  visibleReports.map((r) => {
-                    const open = expandedReportId === r._id;
-                    const noteValue = noteDrafts[r._id] ?? r.adminNote ?? "";
-                    const busy = savingReportId === r._id;
-                    return (
-                      <React.Fragment key={r._id}>
-                        <tr>
-                          <td style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-dim)" }}>
-                            {timeAgo(r.createdAt)}
-                          </td>
-                          <td>
-                            {r.userName || "Customer"}
-                            {r.isDemo && (
-                              <span
-                                style={{
-                                  marginLeft: "6px",
-                                  fontSize: "9.5px",
-                                  padding: "1px 5px",
-                                  borderRadius: "4px",
-                                  border: "1px solid rgba(167,139,250,0.5)",
-                                  color: "#a78bfa",
-                                }}
-                              >
-                                DEMO
-                              </span>
-                            )}
-                            <div style={{ color: "var(--text-faint)", fontSize: "10.5px" }}>{r.userEmail}</div>
-                          </td>
-                          <td style={{ maxWidth: "420px" }}>
-                            {r.description.length > 120 ? r.description.slice(0, 120) + "…" : r.description}
-                          </td>
-                          <td>
-                            <span className={`health-pill ${reportStatusPill[r.status]}`}>
-                              <span className="health-dot"></span>
-                              {r.status}
-                            </span>
-                          </td>
-                          <td>
-                            <button
-                              className="icon-btn"
-                              onClick={() => setExpandedReportId(open ? null : r._id)}
-                            >
-                              {open ? "Hide" : "Review"}
-                            </button>
-                          </td>
-                        </tr>
-                        {open && (
-                          <tr>
-                            <td colSpan={5} style={{ background: "rgba(255,255,255,0.02)", padding: "14px 16px" }}>
-                              <div style={{ display: "grid", gap: "10px", fontSize: "12.5px" }}>
-                                <div>
-                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>CUSTOMER QUESTION</div>
-                                  <div>{r.question || "—"}</div>
-                                </div>
-                                <div>
-                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>AI ANSWER REPORTED</div>
-                                  <div style={{ whiteSpace: "pre-wrap" }}>{r.answer}</div>
-                                </div>
-                                <div>
-                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>WHAT THE CUSTOMER SAYS IS WRONG</div>
-                                  <div style={{ whiteSpace: "pre-wrap" }}>{r.description}</div>
-                                </div>
-                                <div>
-                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>SOURCES USED</div>
-                                  {(r.citations || []).length === 0
-                                    ? "No documents were cited."
-                                    : r.citations.map((c, i) => (
-                                        <div key={i} style={{ fontFamily: "var(--font-mono)", fontSize: "11px" }}>
-                                          {c.citationId} {c.docId} · {String(c.source || "").split("/").pop()}
-                                        </div>
-                                      ))}
-                                </div>
-                                <div>
-                                  <div style={{ color: "var(--text-faint-dash)", fontSize: "10.5px" }}>ADMIN NOTE</div>
-                                  <textarea
-                                    value={noteValue}
-                                    onChange={(e) => setNoteDrafts((prev) => ({ ...prev, [r._id]: e.target.value }))}
-                                    rows={2}
-                                    placeholder="What did you find? Which document needs fixing?"
-                                    style={{
-                                      width: "100%",
-                                      boxSizing: "border-box",
-                                      background: "rgba(255,255,255,0.04)",
-                                      border: "1px solid rgba(255,255,255,0.12)",
-                                      borderRadius: "6px",
-                                      color: "var(--text-dash)",
-                                      padding: "8px 10px",
-                                      fontFamily: "inherit",
-                                    }}
-                                  />
-                                </div>
-                                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
-                                  <button
-                                    className="icon-btn"
-                                    disabled={busy}
-                                    onClick={() => saveReport(r._id, { status: "reviewed", adminNote: noteValue })}
-                                  >
-                                    {busy ? "Saving…" : "Mark reviewed"}
-                                  </button>
-                                  <button
-                                    className="icon-btn"
-                                    disabled={busy}
-                                    onClick={() => saveReport(r._id, { status: "dismissed", adminNote: noteValue })}
-                                  >
-                                    Dismiss
-                                  </button>
-                                  {r.status !== "open" && (
-                                    <button
-                                      className="icon-btn"
-                                      disabled={busy}
-                                      onClick={() => saveReport(r._id, { status: "open", adminNote: noteValue })}
-                                    >
-                                      Reopen
-                                    </button>
-                                  )}
-                                  <button
-                                    className="icon-btn"
-                                    disabled={busy}
-                                    onClick={() => saveReport(r._id, { adminNote: noteValue })}
-                                  >
-                                    Save note only
-                                  </button>
-                                  {r.reviewedAt && (
-                                    <span style={{ color: "var(--text-faint)", fontSize: "11px" }}>
-                                      {r.status} by {r.reviewedBy || "admin"} · {timeAgo(r.reviewedAt)}
-                                    </span>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </React.Fragment>
-                    );
-                  })
+                  visibleReports.map((r) => (
+                    <tr key={r._id}>
+                      <td style={{ fontFamily: "var(--font-mono)", fontSize: "11px", color: "var(--text-dim)" }}>
+                        {timeAgo(r.createdAt)}
+                      </td>
+                      <td>
+                        {r.userName || "Customer"}
+                        {r.isDemo && <span className="demo-pill">DEMO</span>}
+                        <div style={{ color: "var(--text-faint)", fontSize: "10.5px" }}>{r.userEmail}</div>
+                      </td>
+                      <td style={{ maxWidth: "420px" }}>
+                        {r.description.length > 120 ? r.description.slice(0, 120) + "…" : r.description}
+                      </td>
+                      <td>
+                        <span className={`health-pill ${reportStatusPill[r.status]}`}>
+                          <span className="health-dot"></span>
+                          {r.status}
+                        </span>
+                      </td>
+                      <td>
+                        <button className="icon-btn" onClick={() => setExpandedReportId(r._id)}>
+                          Review
+                        </button>
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
@@ -1147,7 +1115,7 @@ export default function AdminHomePage() {
                   failingDocs.map((r, i) => {
                     const h = healthPill(r.failureScore);
                     const filename = r.source ? r.source.split("/").pop() : r.docId;
-                    const barColor = r.failureScore >= 20 ? "#fb7185" : r.failureScore >= 10 ? "#fbbf24" : "#4ade80";
+                    const barColor = r.failureScore >= 20 ? statusRed : r.failureScore >= 10 ? statusAmber : statusGreen;
                     return (
                       <tr key={i}>
                         <td className="doc-id">
@@ -1203,6 +1171,167 @@ export default function AdminHomePage() {
           <code>GET /conversations/analytics/failing-documents</code>
         </div>
       </div>
+
+      {reviewingReport && (
+        <div
+          className="admin-review-overlay"
+          onClick={() => setExpandedReportId(null)}
+          role="presentation"
+        >
+          <div
+            className="admin-review-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="admin-review-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="admin-review-head">
+              <div>
+                <p className="admin-review-kicker">Hallucination report</p>
+                <h3 id="admin-review-title">Review customer report</h3>
+                <div className="admin-review-meta">
+                  <span>
+                    {reviewingReport.userName || "Customer"}
+                    {reviewingReport.userEmail ? ` · ${reviewingReport.userEmail}` : ""}
+                  </span>
+                  <span>{timeAgo(reviewingReport.createdAt)}</span>
+                  <span className={`health-pill ${reportStatusPill[reviewingReport.status]}`}>
+                    <span className="health-dot"></span>
+                    {reviewingReport.status}
+                  </span>
+                  {reviewingReport.isDemo && <span className="demo-pill">DEMO</span>}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="admin-review-close"
+                onClick={() => setExpandedReportId(null)}
+                aria-label="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="admin-review-body">
+              <section className="admin-review-block">
+                <h4>Customer question</h4>
+                <p>{reviewingReport.question || "—"}</p>
+              </section>
+
+              <section className="admin-review-block">
+                <h4>AI answer reported</h4>
+                <p className="admin-review-pre">{reviewingReport.answer}</p>
+              </section>
+
+              <section className="admin-review-block accent">
+                <h4>What the customer said</h4>
+                <p className="admin-review-pre">{reviewingReport.description}</p>
+              </section>
+
+              <section className="admin-review-block">
+                <h4>Sources used</h4>
+                {(reviewingReport.citations || []).length === 0 ? (
+                  <p className="admin-review-muted">No documents were cited.</p>
+                ) : (
+                  <ul className="admin-review-citations">
+                    {reviewingReport.citations.map((c, i) => (
+                      <li key={i}>
+                        <span className="cite-id">{c.citationId}</span>
+                        <span>
+                          {c.docId}
+                          {c.source ? ` · ${String(c.source).split("/").pop()}` : ""}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+
+              <section className="admin-review-block">
+                <h4>Admin note</h4>
+                <textarea
+                  value={reviewingNote}
+                  onChange={(e) =>
+                    setNoteDrafts((prev) => ({
+                      ...prev,
+                      [reviewingReport._id]: e.target.value,
+                    }))
+                  }
+                  rows={3}
+                  placeholder="What did you find? Which document needs fixing?"
+                  className="report-note-input"
+                  autoFocus
+                />
+              </section>
+            </div>
+
+            <div className="admin-review-footer">
+              <div className="admin-review-actions">
+                <button
+                  type="button"
+                  className="admin-review-btn primary"
+                  disabled={reviewingBusy}
+                  onClick={() =>
+                    saveReport(
+                      reviewingReport._id,
+                      { status: "reviewed", adminNote: reviewingNote },
+                      { close: true }
+                    )
+                  }
+                >
+                  {reviewingBusy ? "Saving…" : "Mark reviewed"}
+                </button>
+                <button
+                  type="button"
+                  className="admin-review-btn"
+                  disabled={reviewingBusy}
+                  onClick={() =>
+                    saveReport(
+                      reviewingReport._id,
+                      { status: "dismissed", adminNote: reviewingNote },
+                      { close: true }
+                    )
+                  }
+                >
+                  Dismiss
+                </button>
+                {reviewingReport.status !== "open" && (
+                  <button
+                    type="button"
+                    className="admin-review-btn"
+                    disabled={reviewingBusy}
+                    onClick={() =>
+                      saveReport(
+                        reviewingReport._id,
+                        { status: "open", adminNote: reviewingNote },
+                        { close: true }
+                      )
+                    }
+                  >
+                    Reopen
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="admin-review-btn ghost"
+                  disabled={reviewingBusy}
+                  onClick={() =>
+                    saveReport(reviewingReport._id, { adminNote: reviewingNote })
+                  }
+                >
+                  Save note
+                </button>
+              </div>
+              {reviewingReport.reviewedAt && (
+                <p className="admin-review-reviewed">
+                  {reviewingReport.status} by {reviewingReport.reviewedBy || "admin"} ·{" "}
+                  {timeAgo(reviewingReport.reviewedAt)}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

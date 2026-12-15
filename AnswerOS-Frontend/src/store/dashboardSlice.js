@@ -7,7 +7,7 @@ function loadSaved() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    return parsed && parsed.version === 1 ? parsed : null;
+    return parsed && parsed.version === 2 ? parsed : null;
   } catch {
     return null;
   }
@@ -15,7 +15,7 @@ function loadSaved() {
 
 function persist(state) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, ...state }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ version: 2, ...state }));
   } catch {
     // storage full or blocked: the in-memory copy still works
   }
@@ -25,7 +25,7 @@ const saved = loadSaved();
 
 const initialState = {
   userKey: saved?.userKey || null, // who the cached data belongs to
-  range: saved?.range || "30", // "7" | "14" | "30" | "all"
+  range: saved?.range || "all", // "7" | "14" | "30" | "all"
   daily: saved?.daily || null, // { "7": rows, "14": rows, "30": rows, all: rows }
   failing: saved?.failing || null, // { "7": docs, "14": docs, "30": docs, all: docs }
   reports: saved?.reports || [],
@@ -59,7 +59,7 @@ const dashboardSlice = createSlice({
       } catch {
         // ignore
       }
-      return { userKey: null, range: "30", daily: null, failing: null, reports: [], fetchedAt: null };
+      return { userKey: null, range: "all", daily: null, failing: null, reports: [], fetchedAt: null };
     },
   },
   extraReducers: (builder) => {
@@ -69,7 +69,7 @@ const dashboardSlice = createSlice({
       } catch {
         // ignore
       }
-      return { userKey: null, range: "30", daily: null, failing: null, reports: [], fetchedAt: null };
+      return { userKey: null, range: "all", daily: null, failing: null, reports: [], fetchedAt: null };
     });
   },
 });

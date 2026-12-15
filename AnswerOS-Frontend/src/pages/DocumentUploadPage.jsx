@@ -1,4 +1,4 @@
-﻿import React, { useState } from "react";
+import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { logout } from "../store/authSlice";
@@ -15,13 +15,37 @@ import {
   Database,
   Cpu,
   Radio,
-  FileCheck
+  FileCheck,
+  Sun,
+  Moon,
 } from "lucide-react";
+import useTheme from "../hooks/useTheme";
+
+const MAX_UPLOAD_BYTES = 500 * 1024; // 500 KB
+const ALLOWED_EXT = [".txt", ".docx"];
+
+function fileExtension(name = "") {
+  const i = name.lastIndexOf(".");
+  return i >= 0 ? name.slice(i).toLowerCase() : "";
+}
+
+function validateUploadFile(next) {
+  if (!next) return "Please choose a file.";
+  const ext = fileExtension(next.name);
+  if (!ALLOWED_EXT.includes(ext)) {
+    return "Only .txt and .docx files are allowed.";
+  }
+  if (next.size > MAX_UPLOAD_BYTES) {
+    return `File too large. Maximum size is ${MAX_UPLOAD_BYTES / 1024} KB.`;
+  }
+  return "";
+}
 
 export default function DocumentUploadPage() {
   const navigate = useNavigate();
   usePageTitle("Document Upload");
   const dispatch = useDispatch();
+  const { isDark, toggle: toggleTheme } = useTheme();
 
   const [file, setFile] = useState(null);
   const [tenantId, setTenantId] = useState("default");
@@ -36,23 +60,41 @@ export default function DocumentUploadPage() {
     navigate("/login");
   };
 
+  const acceptFile = (next) => {
+    const err = validateUploadFile(next);
+    if (err) {
+      setFile(null);
+      setUploadError(err);
+      return;
+    }
+    setUploadError("");
+    setFile(next);
+  };
+
   const handleFileDrop = (e) => {
     e.preventDefault();
     setIsDragOver(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      setFile(e.dataTransfer.files[0]);
+      acceptFile(e.dataTransfer.files[0]);
     }
   };
 
   const handleFileSelect = (e) => {
     if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
+      acceptFile(e.target.files[0]);
     }
+    // allow selecting the same file again after a failed attempt
+    e.target.value = "";
   };
 
   const handleUploadSubmit = async (e) => {
     e.preventDefault();
     if (!file) return;
+    const err = validateUploadFile(file);
+    if (err) {
+      setUploadError(err);
+      return;
+    }
     setUploading(true);
     setUploadResult(null);
     setUploadError("");
@@ -82,7 +124,12 @@ export default function DocumentUploadPage() {
       {/* Top Navbar */}
       <nav className="admin-top-navbar">
         <div className="admin-nav-container">
-          <div className="admin-nav-brand">
+          <button
+            type="button"
+            className="admin-nav-brand"
+            onClick={() => navigate("/admin-home")}
+            title="Go to Dashboard"
+          >
             <div className="brand-mark">
               <img src="/logo.svg" alt="AnswerOS logo" className="brand-logo-img" />
             </div>
@@ -90,9 +137,23 @@ export default function DocumentUploadPage() {
               <span className="admin-nav-title">AnswerOS : Customer Support RAG</span>
               <span className="admin-nav-sub">Conversation quality, cost and knowledge-base health</span>
             </div>
-          </div>
+          </button>
 
           <div className="admin-nav-actions">
+            <button
+              className="theme-toggle-btn"
+              onClick={toggleTheme}
+              title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+              type="button"
+              aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              <span className={`theme-opt ${!isDark ? "on" : ""}`} aria-hidden="true">
+                <Sun size={14} />
+              </span>
+              <span className={`theme-opt ${isDark ? "on" : ""}`} aria-hidden="true">
+                <Moon size={14} />
+              </span>
+            </button>
             <button
               className="admin-nav-tab active"
               onClick={() => navigate("/document-upload")}
@@ -135,7 +196,7 @@ export default function DocumentUploadPage() {
             <div className="card-top-glow"></div>
             <div className="upload-card-header">
               <div className="header-icon-box">
-                <UploadCloud size={24} color="#5eead4" />
+                <UploadCloud size={24} />
               </div>
               <div>
                 <h2>Document Upload for RAG Knowledge Base</h2>
@@ -169,7 +230,7 @@ export default function DocumentUploadPage() {
                 <input
                   id="doc-file-input"
                   type="file"
-                  accept=".pdf,.txt,.docx,.md,.csv,.json"
+                  accept=".txt,.docx,text/plain,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                   onChange={handleFileSelect}
                   style={{ display: "none" }}
                 />
@@ -177,7 +238,7 @@ export default function DocumentUploadPage() {
                 {file ? (
                   <div className="dropzone-file-selected">
                     <div className="file-icon-pulse">
-                      <FileCheck size={38} color="#4ade80" />
+                      <FileCheck size={38} className="file-ready-icon" />
                     </div>
                     <div className="file-info-text">
                       <span className="file-name">{file.name}</span>
@@ -194,7 +255,7 @@ export default function DocumentUploadPage() {
                     </div>
                     <div className="dropzone-text-group">
                       <p className="drop-title">Drag &amp; drop document here, or <span className="browse-highlight">browse</span></p>
-                      <p className="drop-sub">Supported formats: PDF, TXT, DOCX, Markdown, CSV, JSON</p>
+                      <p className="drop-sub">Supported formats: TXT, DOCX · Max size: 500 KB</p>
                     </div>
                   </div>
                 )}
@@ -233,7 +294,7 @@ export default function DocumentUploadPage() {
           {/* Architecture & Pipeline Side Info Card */}
           <div className="pipeline-info-card">
             <h3 className="side-card-title">
-              <Radio size={16} color="#5eead4" /> Live Pipeline Architecture
+              <Radio size={16} /> Live Pipeline Architecture
             </h3>
 
             <div className="pipeline-steps-timeline">

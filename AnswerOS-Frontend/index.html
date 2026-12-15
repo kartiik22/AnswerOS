@@ -10,6 +10,16 @@
       content="AnswerOS - AI knowledge assistant for customer support. Ask questions about your documents and track answer quality."
     />
     <title>AnswerOS | AI Customer Support Assistant</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem("answeros_theme");
+          document.documentElement.setAttribute("data-theme", t === "dark" ? "dark" : "light");
+        } catch (e) {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

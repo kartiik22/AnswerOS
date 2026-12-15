@@ -54,12 +54,25 @@ router.get("/seed-demo-data", async (req, res) => {
   }
 
   if (process.env.DEMO_SEED_ENABLED !== "true") {
-    return res.json({ ok: true, skipped: "DEMO_SEED_ENABLED is not 'true'" });
+    console.warn(
+      "[cron/seed-demo-data] skipped — set DEMO_SEED_ENABLED=true in Vercel env (got %j)",
+      process.env.DEMO_SEED_ENABLED ?? null
+    );
+    return res.json({
+      ok: true,
+      skipped: "DEMO_SEED_ENABLED is not 'true'",
+      hint: "Add DEMO_SEED_ENABLED=true in the Vercel project Environment Variables, then redeploy.",
+    });
   }
 
   try {
     await connectDB();
     const result = await seedDemoData({ force: req.query.force === "1" });
+    if (result.skipped) {
+      console.log("[cron/seed-demo-data] skipped:", result.skipped);
+    } else {
+      console.log("[cron/seed-demo-data] seeded:", JSON.stringify(result.seeded || result));
+    }
     res.json({ ok: true, at: new Date().toISOString(), ...result });
   } catch (err) {
     console.error("Demo seed failed:", err.message);

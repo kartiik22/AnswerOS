@@ -20,13 +20,17 @@ import {
   ChevronRight,
   HelpCircle,
   Hash,
+  Sun,
+  Moon,
 } from "lucide-react";
+import useTheme from "../hooks/useTheme";
 
 export default function UserHomePage() {
   const { user, token } = useSelector((state) => state.auth);
   const dispatch = useDispatch();
   const navigate = useNavigate();
   usePageTitle("Knowledge Assistant");
+  const { isDark, toggle: toggleTheme } = useTheme();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Current active conversation from URL parameter
@@ -156,12 +160,17 @@ export default function UserHomePage() {
     setSearchParams({ convoId: id });
   };
 
+  const MAX_CHAT_CHARS = 200;
+
   // 7. Send message handler (Uses existing convoId or generates one)
   const handleSendMessage = async (e) => {
     e?.preventDefault();
     if (!inputQuery.trim() || sending) return;
 
     const userMessage = inputQuery.trim();
+    if (userMessage.length > MAX_CHAT_CHARS) {
+      return;
+    }
     setInputQuery("");
     setSending(true);
 
@@ -296,6 +305,20 @@ export default function UserHomePage() {
           <span className="brand-text">Enterprise Knowledge Assistant</span>
         </div>
         <div className="nav-profile">
+          <button
+            className="theme-toggle-btn"
+            onClick={toggleTheme}
+            title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            type="button"
+            aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            <span className={`theme-opt ${!isDark ? "on" : ""}`} aria-hidden="true">
+              <Sun size={14} />
+            </span>
+            <span className={`theme-opt ${isDark ? "on" : ""}`} aria-hidden="true">
+              <Moon size={14} />
+            </span>
+          </button>
           <div className="user-pill">
             <User size={16} />
             <span className="user-email">{user?.email || "User"}</span>
@@ -510,13 +533,26 @@ export default function UserHomePage() {
 
               {/* Chat Input */}
               <form onSubmit={handleSendMessage} className="chat-input-bar">
-                <input
-                  type="text"
-                  placeholder="Ask a question about your documents..."
-                  value={inputQuery}
-                  onChange={(e) => setInputQuery(e.target.value)}
-                />
-                <button type="submit" disabled={sending || !inputQuery.trim()} className="btn-send">
+                <div className="chat-input-wrap">
+                  <input
+                    type="text"
+                    placeholder="Ask a question about your documents..."
+                    value={inputQuery}
+                    maxLength={MAX_CHAT_CHARS}
+                    onChange={(e) => setInputQuery(e.target.value.slice(0, MAX_CHAT_CHARS))}
+                  />
+                  <span
+                    className={`chat-char-count ${inputQuery.length >= MAX_CHAT_CHARS ? "at-limit" : ""}`}
+                    aria-live="polite"
+                  >
+                    {inputQuery.length}/{MAX_CHAT_CHARS}
+                  </span>
+                </div>
+                <button
+                  type="submit"
+                  disabled={sending || !inputQuery.trim() || inputQuery.trim().length > MAX_CHAT_CHARS}
+                  className="btn-send"
+                >
                   <Send size={18} />
                   <span>Send</span>
                 </button>

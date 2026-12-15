@@ -1,8 +1,10 @@
 const express = require("express");
 const { chat } = require("../controllers/chatController");
 const { authenticate } = require("../middlewares/authMiddleware");
+const { chatRateLimiter } = require("../middlewares/rateLimit");
 
 const router = express.Router();
-router.post("/", authenticate, chat); // POST /chat (requires Bearer token, accessible by common and admin)
+// 10 chat requests / hour / IP
+router.post("/", chatRateLimiter, authenticate, chat);
 
 module.exports = router;

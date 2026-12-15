@@ -98,6 +98,14 @@ async function chat(req, res) {
       return res.status(400).json({ error: "Send JSON: { message: '...' }" });
     }
 
+    const MAX_CHAT_CHARS = 200;
+    if (String(message).length > MAX_CHAT_CHARS) {
+      return res.status(400).json({
+        error: `Message too long. Maximum length is ${MAX_CHAT_CHARS} characters.`,
+        maxLength: MAX_CHAT_CHARS,
+      });
+    }
+
     // Resolve or create Conversation
     let conversation;
     if (existingConvoId) {

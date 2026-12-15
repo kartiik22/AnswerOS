@@ -1,4 +1,4 @@
-﻿require("dotenv").config();
+require("dotenv").config();
 
 const express = require("express");
 const { connectDB } = require("./config/db");
@@ -9,6 +9,8 @@ const chatRoutes = require("./routes/chatRoutes");
 const cronRoutes = require("./routes/cronRoutes");
 
 const app = express();
+// Needed so req.ip / rate-limit see the real client behind Vercel
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
