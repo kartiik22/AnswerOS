@@ -40,15 +40,20 @@ async function extractText(buffer, mimetype = "", originalName = "") {
  */
 const logger = require("../config/logger");
 
-async function processJob(job) {
+async function processJob(job, bufferOverride = null) {
   const { docId, tenantId, cloudinaryUrl, publicId, mimetype, originalName } = job;
   logger.worker(`Received new document job!`, `docId: ${docId} | tenant: ${tenantId}`);
 
-  // Step 1: Download file from Cloudinary
-  logger.cloudinary(`Worker downloading file...`, cloudinaryUrl);
-  const buffer = await downloadFile(cloudinaryUrl);
-  const sizeKB = (buffer.length / 1024).toFixed(1);
-  logger.cloudinary(`Downloaded file successfully (${sizeKB} KB)`);
+  // Step 1: Use provided buffer (cron seed) or download from Cloudinary
+  let buffer = bufferOverride;
+  if (!buffer) {
+    logger.cloudinary(`Worker downloading file...`, cloudinaryUrl);
+    buffer = await downloadFile(cloudinaryUrl);
+    const sizeKB = (buffer.length / 1024).toFixed(1);
+    logger.cloudinary(`Downloaded file successfully (${sizeKB} KB)`);
+  } else {
+    logger.worker(`Using in-memory buffer (${(buffer.length / 1024).toFixed(1)} KB)`);
+  }
 
   // Step 2: Parse document text (.txt or .docx)
   logger.worker(`Extracting text from buffer (mimetype: ${mimetype || "auto"})...`);

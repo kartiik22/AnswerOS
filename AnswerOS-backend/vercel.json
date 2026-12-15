@@ -1,4 +1,10 @@
 {
+  "functions": {
+    "server.js": {
+      "maxDuration": 300,
+      "includeFiles": "assets/**"
+    }
+  },
   "crons": [
     {
       "path": "/cron/kafka-keepalive",
@@ -7,6 +13,10 @@
     {
       "path": "/cron/seed-demo-data",
       "schedule": "0 7 */3 * *"
+    },
+    {
+      "path": "/cron/weekly-knowledge-reset",
+      "schedule": "0 0 * * 0"
     }
   ]
 }

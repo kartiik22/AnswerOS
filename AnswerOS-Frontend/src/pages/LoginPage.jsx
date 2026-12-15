@@ -49,7 +49,7 @@ export default function LoginPage() {
       next.delete("session");
       setSearchParams(next, { replace: true });
     }
-    const timer = setTimeout(() => setSessionToast(""), 5000);
+    const timer = setTimeout(() => setSessionToast(""), 7000);
     return () => clearTimeout(timer);
   }, [searchParams, setSearchParams]);
 

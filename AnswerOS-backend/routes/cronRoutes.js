@@ -2,8 +2,18 @@ const express = require("express");
 const { produceKeepalivePing } = require("../config/kafka");
 const { connectDB } = require("../config/db");
 const { seedDemoData } = require("../services/demoSeed");
+const { resetWeeklyKnowledgeBase } = require("../services/weeklyKnowledgeReset");
 
 const router = express.Router();
+
+function assertCronAuth(req, res) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return true;
+  const auth = req.headers.authorization || "";
+  if (auth === `Bearer ${secret}`) return true;
+  res.status(401).json({ error: "Unauthorized cron request" });
+  return false;
+}
 
 /**
  * Vercel Cron → GET /cron/kafka-keepalive (2×/day)
@@ -11,13 +21,7 @@ const router = express.Router();
  * Does not touch Mongo, Pinecone, docs.uploaded, or the RAG worker.
  */
 router.get("/kafka-keepalive", async (req, res) => {
-  const secret = process.env.CRON_SECRET;
-  if (secret) {
-    const auth = req.headers.authorization || "";
-    if (auth !== `Bearer ${secret}`) {
-      return res.status(401).json({ error: "Unauthorized cron request" });
-    }
-  }
+  if (!assertCronAuth(req, res)) return;
 
   if (!process.env.KAFKA_BROKERS) {
     return res.status(503).json({ error: "KAFKA_BROKERS not configured" });
@@ -45,13 +49,7 @@ router.get("/kafka-keepalive", async (req, res) => {
  * Opt-in: does nothing unless DEMO_SEED_ENABLED=true. Add ?force=1 to bypass the 20h guard.
  */
 router.get("/seed-demo-data", async (req, res) => {
-  const secret = process.env.CRON_SECRET;
-  if (secret) {
-    const auth = req.headers.authorization || "";
-    if (auth !== `Bearer ${secret}`) {
-      return res.status(401).json({ error: "Unauthorized cron request" });
-    }
-  }
+  if (!assertCronAuth(req, res)) return;
 
   if (process.env.DEMO_SEED_ENABLED !== "true") {
     console.warn(
@@ -76,6 +74,25 @@ router.get("/seed-demo-data", async (req, res) => {
     res.json({ ok: true, at: new Date().toISOString(), ...result });
   } catch (err) {
     console.error("Demo seed failed:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+/**
+ * Vercel Cron → GET /cron/weekly-knowledge-reset (Sunday 00:00 UTC)
+ * Clears Pinecone + Cloudinary folder, then re-indexes
+ * assets/Customer_Support_AI_Agent_Playbook.docx into tenant "default".
+ */
+router.get("/weekly-knowledge-reset", async (req, res) => {
+  if (!assertCronAuth(req, res)) return;
+
+  try {
+    console.log("[cron/weekly-knowledge-reset] starting wipe + playbook seed...");
+    const result = await resetWeeklyKnowledgeBase({ tenantId: "default" });
+    console.log("[cron/weekly-knowledge-reset] done:", JSON.stringify(result.seeded));
+    res.json({ ok: true, at: new Date().toISOString(), ...result });
+  } catch (err) {
+    console.error("Weekly knowledge reset failed:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
