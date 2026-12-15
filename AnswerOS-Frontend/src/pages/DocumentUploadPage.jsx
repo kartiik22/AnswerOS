@@ -108,11 +108,11 @@ export default function DocumentUploadPage() {
       const res = await documentAPI.uploadDocument(formData);
       setUploadResult(res.data);
       setFile(null);
-      setToastMessage("Document uploaded & streamed to Kafka successfully!");
+      setToastMessage("Document uploaded and indexing started.");
       setTimeout(() => setToastMessage(""), 4000);
     } catch (err) {
       setUploadError(
-        err.response?.data?.error || "Document upload failed. Ensure server and Kafka cluster are running."
+        err.response?.data?.error || "Document upload failed. Please try again."
       );
     } finally {
       setUploading(false);
@@ -186,7 +186,7 @@ export default function DocumentUploadPage() {
           </button>
           <div className="pipeline-status-badge">
             <span className="pulse-dot-green"></span>
-            <span>KAFKA EVENT-STREAMING ACTIVE</span>
+            <span>INGESTION READY</span>
           </div>
         </div>
 
@@ -199,17 +199,21 @@ export default function DocumentUploadPage() {
                 <UploadCloud size={24} />
               </div>
               <div>
-                <h2>Document Upload for RAG Knowledge Base</h2>
+                <h2>Knowledge Base Document Upload</h2>
                 <p>
-                  Documents are uploaded directly to Cloudinary storage, indexed into Pinecone vector spaces, and streamed to Kafka topic <code>docs.uploaded</code> with chunking &amp; embedding.
+                  Add policy and support documents to your organization&apos;s knowledge base. Uploaded files are
+                  stored securely, processed automatically, and made available for grounded customer answers.
                 </p>
               </div>
             </div>
 
             <form onSubmit={handleUploadSubmit} className="upload-page-form">
               <div className="form-group-row">
-                <label className="input-label-sm">TENANT ID (PARTITION)</label>
+                <label className="input-label-sm" htmlFor="tenant-id-input">
+                  Tenant ID
+                </label>
                 <input
+                  id="tenant-id-input"
                   type="text"
                   value={tenantId}
                   onChange={(e) => setTenantId(e.target.value)}
@@ -243,7 +247,7 @@ export default function DocumentUploadPage() {
                     <div className="file-info-text">
                       <span className="file-name">{file.name}</span>
                       <span className="file-meta">
-                        {(file.size / 1024).toFixed(1)} KB &#8226; Ready to stream
+                        {(file.size / 1024).toFixed(1)} KB &#8226; Ready to upload
                       </span>
                     </div>
                     <span className="change-file-hint">Click or drop to replace</span>
@@ -274,7 +278,7 @@ export default function DocumentUploadPage() {
                     <span className="audio-bar a4"></span>
                   </div>
                   <UploadCloud size={16} />
-                  <span>{uploading ? "Streaming to Kafka..." : "Trigger Kafka Pipeline"}</span>
+                  <span>{uploading ? "Uploading..." : "Upload & Index"}</span>
                 </button>
               </div>
 
@@ -294,39 +298,39 @@ export default function DocumentUploadPage() {
           {/* Architecture & Pipeline Side Info Card */}
           <div className="pipeline-info-card">
             <h3 className="side-card-title">
-              <Radio size={16} /> Live Pipeline Architecture
+              <Radio size={16} /> What happens next
             </h3>
 
             <div className="pipeline-steps-timeline">
               <div className="timeline-item">
                 <div className="timeline-node active">1</div>
                 <div className="timeline-content">
-                  <h4>Cloudinary Upload</h4>
-                  <p>Raw binary payload is pushed to encrypted cloud storage to obtain a verifiable immutable URL.</p>
+                  <h4>Secure storage</h4>
+                  <p>Your document is saved safely and kept available for audit and reprocessing.</p>
                 </div>
               </div>
 
               <div className="timeline-item">
                 <div className="timeline-node active">2</div>
                 <div className="timeline-content">
-                  <h4>Kafka Event Producer</h4>
-                  <p>Triggers message on topic <code>docs.uploaded</code> with metadata &amp; partition keys.</p>
+                  <h4>Background processing</h4>
+                  <p>The file is queued for indexing against the selected tenant knowledge space.</p>
                 </div>
               </div>
 
               <div className="timeline-item">
                 <div className="timeline-node active">3</div>
                 <div className="timeline-content">
-                  <h4>RAG Worker Chunking</h4>
-                  <p>Worker parses text, cleans markdown, and performs 500-char sliding window chunking with 50-char overlap.</p>
+                  <h4>Smart chunking</h4>
+                  <p>Text is cleaned and split into overlapping sections so answers stay precise and grounded.</p>
                 </div>
               </div>
 
               <div className="timeline-item">
                 <div className="timeline-node active">4</div>
                 <div className="timeline-content">
-                  <h4>Pinecone Vector Store</h4>
-                  <p>Embeds chunks via text-embedding model and upserts 1536-dim vector records with metadata filtering.</p>
+                  <h4>Searchable knowledge</h4>
+                  <p>Content is indexed so the assistant only retrieves documents from that tenant&apos;s space.</p>
                 </div>
               </div>
             </div>

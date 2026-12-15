@@ -566,24 +566,49 @@ export default function AdminHomePage() {
                   <span className="pulse-dot-mini"></span> KAFKA ACTIVE
                 </span>
               </div>
-              <div style={{ fontSize: "12px", color: "var(--text-dim-dash)", marginTop: "6px", lineHeight: "1.35" }}>
-                Stream documents to Kafka pipeline with auto-chunking & vector embedding.
+              <div className="doc-upload-card-desc">
+                Add support docs to the knowledge base. Kafka queues indexing with auto-chunking and embeddings.
               </div>
+            </div>
+
+            <div className="doc-upload-flow">
+              <div className="doc-upload-step">
+                <FileText size={14} />
+                <div>
+                  <strong>Store</strong>
+                  <span>Secure file save</span>
+                </div>
+              </div>
+              <span className="doc-upload-flow-sep" aria-hidden="true" />
+              <div className="doc-upload-step">
+                <Activity size={14} />
+                <div>
+                  <strong>Process</strong>
+                  <span>Kafka + chunking</span>
+                </div>
+              </div>
+              <span className="doc-upload-flow-sep" aria-hidden="true" />
+              <div className="doc-upload-step">
+                <Database size={14} />
+                <div>
+                  <strong>Index</strong>
+                  <span>Searchable vectors</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="doc-upload-meta-row">
+              <span>TXT · DOCX</span>
+              <span>Max 500 KB</span>
+              <span>Tenant-scoped</span>
             </div>
 
             <button
               type="button"
-              className="btn-ingest-pulsing"
+              className="btn-ingest-static"
               onClick={() => navigate("/document-upload")}
-              style={{ marginTop: "auto", width: "100%" }}
             >
-              <div className="audio-wave-bars">
-                <span className="audio-bar a1"></span>
-                <span className="audio-bar a2"></span>
-                <span className="audio-bar a3"></span>
-                <span className="audio-bar a4"></span>
-              </div>
-              <UploadCloud size={14} />
+              <UploadCloud size={18} />
               <span>Upload Docs</span>
             </button>
           </div>

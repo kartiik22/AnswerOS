@@ -15,7 +15,6 @@ import {
   User,
   Plus,
   MessageSquare,
-  Clock,
   ArrowRight,
   ChevronRight,
   HelpCircle,
@@ -394,12 +393,18 @@ export default function UserHomePage() {
               </div>
               <h1 className="hero-title">Welcome, {user?.name || "Explorer"}!</h1>
               <p className="hero-subtitle">
-                Access your organization's indexed knowledge base securely. Start a new dialogue or pick an existing conversation from the sidebar.
+                Ask questions against your organization&apos;s knowledge base. Start a new chat or continue a
+                conversation from the sidebar.
               </p>
               <div className="hero-meta">
                 <div className="meta-badge">Tenant: {user?.tenantId || "default"}</div>
                 <div className="meta-badge">Role: {user?.role || "common"}</div>
               </div>
+              <p className="hero-tenant-note">
+                Your <strong>tenant ID</strong> is the knowledge partition for your account. Answers are retrieved
+                only from documents indexed under{" "}
+                <strong>{user?.tenantId || "default"}</strong>, so each organization stays isolated from others.
+              </p>
               <button onClick={handleStartNewChat} className="btn-hero-start">
                 <Plus size={20} />
                 <span>Start Chat</span>
@@ -425,9 +430,13 @@ export default function UserHomePage() {
 
               <div className="chat-messages-scroll">
                 {loadingMessages ? (
-                  <div className="empty-state">
-                    <Clock size={36} className="empty-icon spin" />
-                    <p>Loading messages...</p>
+                  <div className="empty-state chat-history-loading" aria-label="Loading messages" role="status">
+                    <div className="chat-thinking-loader lg" aria-hidden="true">
+                      <span className="chat-thinking-ring" />
+                      <span className="chat-thinking-dot" />
+                      <span className="chat-thinking-dot" />
+                      <span className="chat-thinking-dot" />
+                    </div>
                   </div>
                 ) : chatHistory.length === 0 ? (
                   <div className="empty-state">
@@ -524,8 +533,13 @@ export default function UserHomePage() {
                   ))
                 )}
                 {sending && (
-                  <div className="chat-message ai-msg loading-msg">
-                    <span className="pulsing-dot"></span> Generating answer with vector context...
+                  <div className="chat-message ai-msg loading-msg" aria-label="Generating answer" role="status">
+                    <div className="chat-thinking-loader" aria-hidden="true">
+                      <span className="chat-thinking-ring" />
+                      <span className="chat-thinking-dot" />
+                      <span className="chat-thinking-dot" />
+                      <span className="chat-thinking-dot" />
+                    </div>
                   </div>
                 )}
                 <div ref={messagesEndRef} />
